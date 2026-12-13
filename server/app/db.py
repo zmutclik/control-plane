@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import Engine, create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.schema import CreateColumn
 
@@ -34,14 +34,14 @@ engine = _make_engine(get_settings().database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
-def init_db() -> None:
+def init_db(target: Engine | None = None) -> None:
     from . import models  # noqa: F401  (register tables)
 
-    Base.metadata.create_all(engine)
-    _add_missing_columns()
+    Base.metadata.create_all(target or engine)
+    _add_missing_columns(target or engine)
 
 
-def _add_missing_columns() -> None:
+def _add_missing_columns(engine: Engine) -> None:
     """Database dari versi lama: tambahkan kolom baru. Hanya untuk kolom yang punya server_default."""
     with engine.begin() as conn:
         for table in ("routes", "nodes"):

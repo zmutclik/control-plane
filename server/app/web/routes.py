@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from .. import app_settings
 from ..acme_worker import create_order, retry_now
 from ..auth import require_admin, require_login
+from ..backup import BackupError, restore_backup, restore_blocker
 from ..cert_ops import acme_order, delete_certificate, save_certificate
 from ..certs import CertError, best_certificate
 from ..config import get_settings
@@ -96,6 +97,7 @@ _OK = {
     "cf-saved": "Pengaturan Cloudflare disimpan.",
     "cf-deleted": "Token Cloudflare dihapus dari control-plane.",
     "cert-deleted": "Sertifikat dihapus.",
+    "restored": "Cadangan diimpor. Node kembali online setelah agent melapor, biasanya kurang dari 1 menit.",
     "dns": "Sync DNS selesai dijalankan.",
     "dns-moved": "Hostname dipindahkan. DNS menyusul dalam beberapa detik.",
     "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, centang lagi di menu Sertifikat.",
@@ -583,3 +585,37 @@ def dns_move(
 def audit_page(request: Request, db: Session = Depends(get_db)):
     rows = list(db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(200)))
     return templates.TemplateResponse(request, "audit.html", {"rows": rows})
+
+
+_MAX_BACKUP_FILE = 50 * 1024 * 1024
+
+
+def _backup_page(request: Request, error: str = ""):
+    return templates.TemplateResponse(request, "backup.html", {"blocked": restore_blocker(), "error": error},
+                                      status_code=422 if error else 200)
+
+
+@router.get("/ui/backup", dependencies=[Depends(require_admin)])
+def backup_page(request: Request):
+    return _backup_page(request)
+
+
+@router.post("/ui/backup/restore")
+def backup_restore(
+    request: Request, file: UploadFile | None = File(None),
+    db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    data = file.file.read(_MAX_BACKUP_FILE + 1) if file else b""
+    if not data:
+        return _backup_page(request, "File cadangan belum dipilih.")
+    if len(data) > _MAX_BACKUP_FILE:
+        return _backup_page(request, "File terlalu besar, maksimal 50 MB.")
+    if data.startswith((b"SQLite format 3", b"\x1f\x8b")):
+        return _backup_page(request, "File ini sudah diekstrak. Unggah file .db.gz.enc asli dari Telegram.")
+    db.close()  # lepaskan transaksi yang dipakai saat memeriksa login
+    try:
+        restore_backup(data, user)
+    except BackupError as e:
+        return _backup_page(request, str(e))
+    dns_sync.request_dns_sync()
+    return _back("/?ok=restored")

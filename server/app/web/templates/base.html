@@ -18,6 +18,7 @@
     <a href="/ui/dns" {{ 'aria-current=page' if path == '/ui/dns' }}>DNS</a>
     <a href="/ui/certificates" {{ 'aria-current=page' if path.startswith('/ui/certificates') }}>Sertifikat</a>
     <a href="/ui/audit" {{ 'aria-current=page' if path == '/ui/audit' }}>Riwayat</a>
+    {% if user.is_admin %}<a href="/ui/backup" {{ 'aria-current=page' if path.startswith('/ui/backup') }}>Cadangan</a>{% endif %}
   </nav>
   <form method="post" action="/logout" class="me" data-op><span>{{ user.username }}</span><button class="btn small">Keluar</button></form>{% endif %}
 </div></header>
