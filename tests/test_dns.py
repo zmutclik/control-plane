@@ -155,3 +155,17 @@ def test_cloudflare_api():
     assert got.external_id == rid and got.proxied
     p.delete(got)
     assert store == {}
+
+
+def test_dns_page_links_hostname(client):
+    from app.db import SessionLocal
+
+    token = register(client)
+    report(client, token, [container("whoami", {"control-plane.host": "whoami.rs.local"}, ports=[{"private": 80}])])
+    with SessionLocal() as db:
+        db.add_all([DnsRecord(provider="pihole", name=n, content="10.0.0.11") for n in ("whoami.rs.local", "lama.rs.local")])
+        db.commit()
+    page = client.get("/ui/dns", auth=ADMIN).text
+    assert '<a href="https://whoami.rs.local" target="_blank"' in page
+    assert '<a href="/ui/routes/1" title="Edit route whoami"' in page and page.count('href="/ui/routes/') == 1
+    assert "<code>lama.rs.local</code>" in page  # tanpa route aktif -> bukan link

@@ -104,9 +104,17 @@ class RouteBase(BaseModel):
     scheme: str | None = Field(None, pattern="^(http|https|h2c)$")
     pass_host_header: bool | None = None
     dns_internal: bool | None = None
-    dns_public: bool | None = None
+    dns_public: bool | None = Field(None, description="Cloudflare menuju IP publik node")
+    dns_private: bool | None = Field(None, description="Cloudflare menuju IP internal node, tanpa proxy")
+    private_restrict: bool | None = Field(None, description="Route dns_private hanya menerima IP di CP_PRIVATE_RANGES")
     dns_proxied: bool | None = None
     enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def _one_cloudflare_target(self):
+        if self.dns_public and self.dns_private:
+            raise ValueError("pilih salah satu: dns_public atau dns_private")
+        return self
 
 
 class RouteCreate(RouteBase):
@@ -148,6 +156,8 @@ class RouteOut(BaseModel):
     pass_host_header: bool
     dns_internal: bool
     dns_public: bool
+    dns_private: bool
+    private_restrict: bool
     dns_proxied: bool | None
     updated_at: datetime
 
@@ -161,6 +171,28 @@ class MiddlewareOut(BaseModel):
 
     name: str
     config: dict[str, Any]
+
+
+class CertificateIn(BaseModel):
+    cert: str = Field("", description="PEM sertifikat domain. Kosongkan cert, key, dan chain bila hanya mengubah nodes")
+    key: str = Field("", description="PEM private key tanpa password", repr=False)
+    chain: str = Field("", description="PEM CA bundle / intermediate")
+    nodes: list[int] | None = Field(None, description="ID node yang boleh menerima sertifikat ini")
+
+
+class CertificateOut(BaseModel):
+    """Private key sengaja tidak pernah dikembalikan."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    domains: list[str]
+    issuer: str
+    fingerprint: str
+    chain_complete: bool
+    not_before: datetime
+    not_after: datetime
+    node_names: list[str]
 
 
 class DnsRecordOut(BaseModel):

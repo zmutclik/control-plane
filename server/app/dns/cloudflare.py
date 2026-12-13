@@ -98,5 +98,17 @@ class CloudflareProvider:
         if zid and existing.external_id:
             self._req("DELETE", f"/zones/{zid}/dns_records/{existing.external_id}")
 
+    # ---------- challenge sertifikat (DNS-01) ----------
+    def create_txt(self, name: str, value: str) -> str:
+        zid = self.zone_for(name)
+        if not zid:
+            raise CloudflareError(f"token Cloudflare tidak bisa mengelola domain {name.removeprefix('_acme-challenge.')}")
+        data = self._req("POST", f"/zones/{zid}/dns_records", json={
+            "type": "TXT", "name": name, "content": f'"{value}"', "ttl": 60, "comment": COMMENT})
+        return data["result"]["id"]
+
+    def delete_txt(self, name: str, record_id: str) -> None:
+        self._req("DELETE", f"/zones/{self.zone_for(name)}/dns_records/{record_id}")
+
     def close(self) -> None:
         self.http.close()

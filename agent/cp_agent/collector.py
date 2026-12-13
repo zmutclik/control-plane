@@ -1,9 +1,18 @@
 """Mengumpulkan info host & container dari Docker (cukup akses read-only ke docker.sock)."""
 from __future__ import annotations
 
+import array
+import fcntl
 import platform
+import re
 import socket
+import struct
 from typing import Any
+
+_SIOCGIFCONF = 0x8912
+_IFREQ_SIZE = 40  # sizeof(struct ifreq) di Linux 64-bit
+# Interface buatan Docker: alamatnya hanya berlaku di dalam VM itu sendiri
+_DOCKER_IFACE = re.compile(r"^(docker\d+|docker_gwbridge|br-[0-9a-f]{12}|veth.*)$")
 
 
 def _ports(attrs: dict) -> list[dict[str, Any]]:
@@ -51,8 +60,30 @@ def collect_containers(client) -> list[dict[str, Any]]:
     return [container_to_dict(c.attrs) for c in client.containers.list(all=True)]
 
 
+def _ipv4_interfaces() -> list[tuple[str, str]]:
+    """(interface, IPv4) yang aktif di host, termasuk alamat tambahan pada interface yang sama."""
+    buf = array.array("B", bytes(_IFREQ_SIZE * 512))
+    addr, length = buf.buffer_info()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        res = fcntl.ioctl(s.fileno(), _SIOCGIFCONF, struct.pack("iL", length, addr))
+    used = struct.unpack("iL", res)[0]
+    data = buf.tobytes()[:used]
+    return [(data[i:i + 16].split(b"\0", 1)[0].decode(errors="replace"), socket.inet_ntoa(data[i + 20:i + 24]))
+            for i in range(0, used, _IFREQ_SIZE)]
+
+
+def host_ips() -> list[dict[str, str]]:
+    """IP milik VM yang bisa dipilih di server, tanpa loopback dan bridge Docker."""
+    try:
+        found = _ipv4_interfaces()
+    except OSError:
+        return []
+    return [{"iface": iface, "ip": ip} for iface, ip in found
+            if not ip.startswith("127.") and not _DOCKER_IFACE.match(iface)]
+
+
 def host_info(client) -> dict[str, Any]:
-    info: dict[str, Any] = {"hostname": socket.gethostname(), "arch": platform.machine()}
+    info: dict[str, Any] = {"hostname": socket.gethostname(), "arch": platform.machine(), "ips": host_ips()}
     try:
         d = client.info()
         info.update({

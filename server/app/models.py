@@ -8,7 +8,7 @@ Alur data:
 """
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, String, Table, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -52,6 +52,14 @@ class Node(Base):
     @property
     def effective_internal_ip(self) -> str:
         return self.internal_ip_override or self.internal_ip
+
+    @property
+    def host_ips(self) -> list[dict[str, str]]:
+        """IP milik VM menurut agent: [{"iface": "eth0", "ip": "10.0.0.11"}]. Kosong bila agent versi lama."""
+        ips = (self.host_info or {}).get("ips")
+        if not isinstance(ips, list):
+            return []
+        return [{"iface": str(i.get("iface", "")), "ip": str(i["ip"])} for i in ips if isinstance(i, dict) and i.get("ip")]
 
     @property
     def effective_public_ip(self) -> str:
@@ -110,12 +118,26 @@ class Route(Base):
 
     # DNS
     dns_internal: Mapped[bool] = mapped_column(Boolean, default=True)   # -> Pi-hole
-    dns_public: Mapped[bool] = mapped_column(Boolean, default=False)    # -> Cloudflare
+    # Cloudflare: paling banyak satu yang True (lihat cf_target)
+    dns_public: Mapped[bool] = mapped_column(Boolean, default=False)    # -> IP publik node
+    dns_private: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # -> IP internal node
+    # Hanya berlaku bila dns_private: Traefik menolak pengunjung di luar CP_PRIVATE_RANGES
+    private_restrict: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     dns_proxied: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # None = default
 
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     node: Mapped[Node] = relationship(back_populates="routes")
+
+    @property
+    def cf_target(self) -> str:
+        """Tujuan record Cloudflare: "private", "public", atau "none"."""
+        return "private" if self.dns_private else "public" if self.dns_public else "none"
+
+    @property
+    def cf_ip(self) -> str:
+        """IP untuk record Cloudflare. Kosong bila tidak diminta atau IP node belum diketahui."""
+        return {"private": self.node.effective_internal_ip, "public": self.node.effective_public_ip}.get(self.cf_target, "")
 
 
 class Middleware(Base):
@@ -127,6 +149,73 @@ class Middleware(Base):
     name: Mapped[str] = mapped_column(String(255), unique=True)
     # Isi persis seperti di YAML Traefik, mis. {"redirectScheme": {"scheme": "https"}}
     config: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+# Node yang diizinkan menerima sertifikat (beserta private key-nya)
+certificate_nodes = Table(
+    "certificate_nodes", Base.metadata,
+    Column("certificate_id", ForeignKey("certificates.id", ondelete="CASCADE"), primary_key=True),
+    Column("node_id", ForeignKey("nodes.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class Certificate(Base):
+    """Sertifikat TLS milik sendiri (dibeli dari CA), dikirim hanya ke node yang diizinkan."""
+
+    __tablename__ = "certificates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    cert_pem: Mapped[str] = mapped_column(Text)
+    key_pem: Mapped[str] = mapped_column(Text)  # lihat certs.encrypt_key; jangan pernah ditampilkan
+    domains: Mapped[list] = mapped_column(JSON, default=list)
+    issuer: Mapped[str] = mapped_column(String(255), default="")
+    fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    chain_complete: Mapped[bool] = mapped_column(Boolean, default=True)
+    not_before: Mapped[datetime] = mapped_column(DateTime)
+    not_after: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    nodes: Mapped[list[Node]] = relationship(secondary=certificate_nodes, order_by=Node.name)
+
+    @property
+    def node_names(self) -> list[str]:
+        return [n.name for n in self.nodes]
+
+
+acme_order_nodes = Table(
+    "acme_order_nodes", Base.metadata,
+    Column("order_id", ForeignKey("acme_orders.id", ondelete="CASCADE"), primary_key=True),
+    Column("node_id", ForeignKey("nodes.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class AcmeOrder(Base):
+    """Permintaan sertifikat Let's Encrypt. Setelah terbit, menunjuk ke Certificate yang diperpanjang otomatis."""
+
+    __tablename__ = "acme_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    certificate_id: Mapped[int | None] = mapped_column(ForeignKey("certificates.id", ondelete="CASCADE"), nullable=True)
+    domains: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | running | issued | error
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    certificate: Mapped[Certificate | None] = relationship()
+    # tujuan awal; setelah terbit yang berlaku adalah Certificate.nodes
+    nodes: Mapped[list[Node]] = relationship(secondary=acme_order_nodes, order_by=Node.name)
+
+
+class AppSetting(Base):
+    """Pengaturan dari UI (lihat app_settings.py)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
 
 
 class DnsRecord(Base):

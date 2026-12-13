@@ -45,13 +45,14 @@ class SyncResult:
 last_result: SyncResult | None = None
 
 
-def build_providers(s: Settings) -> list[DnsProvider]:
+def build_providers(s: Settings, db: Session) -> list[DnsProvider]:
+    from ..app_settings import cloudflare_dns_token
     from .cloudflare import CloudflareProvider
     from .pihole import PiholeProvider
 
     providers: list[DnsProvider] = []
-    if s.cloudflare_api_token:
-        providers.append(CloudflareProvider(s.cloudflare_api_token, ttl=s.cloudflare_ttl))
+    if token := cloudflare_dns_token(db, s):
+        providers.append(CloudflareProvider(token, ttl=s.cloudflare_ttl))
     if s.pihole_url and s.pihole_password:
         providers.append(PiholeProvider(s.pihole_url, s.pihole_password, verify_tls=s.pihole_verify_tls))
     return providers
@@ -62,18 +63,20 @@ def desired_records(db: Session, s: Settings) -> dict[str, dict[tuple[str, str],
     from ..models import Node
 
     out: dict[str, dict[tuple[str, str], DesiredRecord]] = {"pihole": {}, "cloudflare": {}}
-    nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name))
+    nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)
+                       .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
     for node in nodes:
-        ip_int, ip_pub = node.effective_internal_ip, node.effective_public_ip
+        ip_int = node.effective_internal_ip
         for r in node.routes:
             if not r.enabled:
                 continue
             for host in hosts_from_rule(r.rule):
                 if r.dns_internal and ip_int:
                     _put(out["pihole"], DesiredRecord(host, ip_int), node.name)
-                if r.dns_public and ip_pub:
-                    proxied = s.cloudflare_proxied_default if r.dns_proxied is None else r.dns_proxied
-                    _put(out["cloudflare"], DesiredRecord(host, ip_pub, proxied=proxied), node.name)
+                if r.cf_ip:
+                    # Cloudflare tidak bisa mem-proxy IP private
+                    proxied = not r.dns_private and (s.cloudflare_proxied_default if r.dns_proxied is None else r.dns_proxied)
+                    _put(out["cloudflare"], DesiredRecord(host, r.cf_ip, proxied=proxied), node.name)
     return out
 
 
@@ -165,7 +168,7 @@ def run_sync(
     s = s or get_settings()
     res = SyncResult(dry_run=s.dns_dry_run)
     own = providers is None
-    providers = build_providers(s) if own else providers
+    providers = build_providers(s, db) if own else providers
     try:
         desired = desired_records(db, s)
         for p in providers:

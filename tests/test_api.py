@@ -108,3 +108,59 @@ def test_ui_pages(client):
         "tls": "true", "enabled": "true", "pass_host_header": "true", "dns_internal": "true"})
     assert r.status_code == 303
     assert "x.rs.local" in client.get("/ui/nodes/1", auth=ADMIN).text
+
+
+def test_ui_route_state_and_feedback(client):
+    token = register(client)
+    report(client, token, [container("whoami", WHOAMI, state="exited"), container("db")])
+    page = client.get("/ui/nodes/1", auth=ADMIN).text
+    assert "Container tidak jalan" in page
+
+    res = report(client, token, [container("whoami", WHOAMI), container("db")])
+    assert "Menunggu agent" in client.get("/ui/nodes/1", auth=ADMIN).text
+    report(client, token, [container("whoami", WHOAMI), container("db")], applied_hash=res["config_hash"])
+    assert "Diterapkan" in client.get("/ui/routes/1", auth=ADMIN).text
+
+    # hanya kode yang dikenal yang menampilkan pesan sukses
+    assert "Pengaturan node disimpan." in client.get("/ui/nodes/1?ok=node", auth=ADMIN).text
+    assert "palsu" not in client.get("/ui/nodes/1?ok=palsu", auth=ADMIN).text
+
+
+def test_ui_add_node_hides_token_and_serves_assets(client):
+    assert client.get("/ui/add-node").status_code == 401
+    r = client.get("/ui/add-node", auth=ADMIN)
+    assert r.status_code == 200 and "enroll-123" not in r.text
+    for f in ("app.css", "app.js"):
+        assert client.get(f"/static/{f}").status_code == 200
+
+
+def test_node_internal_ip_select(client):
+    token = register(client)
+    report(client, token, [])
+    assert '<input type="text" id="ipi"' in client.get("/ui/nodes/1", auth=ADMIN).text  # agent lama
+
+    host = {"ips": [{"iface": "eth0", "ip": "10.0.0.11"}, {"iface": "eth1", "ip": "10.9.0.11"}]}
+    report(client, token, [], host=host)
+    page = client.get("/ui/nodes/1", auth=ADMIN).text
+    assert '<select id="ipi"' in page and "10.9.0.11 (eth1)" in page and "Otomatis (10.0.0.11)" in page
+
+    client.post("/ui/nodes/1", auth=ADMIN, data={"status": "approved", "internal_ip_override": "10.9.0.11"})
+    assert '<option value="10.9.0.11" selected>' in client.get("/ui/nodes/1", auth=ADMIN).text
+
+    # IP tersimpan yang tidak dilaporkan tetap terpilih, supaya tidak hilang saat form disimpan
+    client.post("/ui/nodes/1", auth=ADMIN, data={"status": "approved", "internal_ip_override": "203.0.113.9"})
+    assert '<option value="203.0.113.9" selected>' in client.get("/ui/nodes/1", auth=ADMIN).text
+
+
+def test_hostname_links(client):
+    from app.models import Route
+    from app.web.routes import host_url
+
+    token = register(client)
+    report(client, token, [container("whoami", {"control-plane.host": "whoami.rs.local"}, ports=[{"private": 80}])])
+    for url in ["/ui/nodes/1", "/ui/routes/1"]:
+        assert '<a href="https://whoami.rs.local" target="_blank"' in client.get(url, auth=ADMIN).text
+    assert host_url(Route(rule="Host(`a.b`)", tls=False), "a.b") == "http://a.b"
+    assert host_url(Route(rule="Host(`a.b`) && PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b/api"
+    assert host_url(Route(rule="Host(`a.b`) && !PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b"
+    assert host_url(Route(rule="", tls=True), "evil/@x") == ""

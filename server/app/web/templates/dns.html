@@ -1,25 +1,32 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}DNS - control-plane{% endblock %}
 {% block content %}
-<h1>DNS</h1>
-<div class="card">
-<div class="row"><form method="post" action="/ui/dns/sync"><button>Sync sekarang</button></form>
-{% if s.dns_dry_run %}<span class="badge warn">DRY-RUN: tidak ada perubahan yang diterapkan</span>{% endif %}
-<span class="mute">Otomatis tiap {{ s.dns_sync_interval }} detik dan setiap kali config berubah.</span></div>
-{% if last %}
-<h2 style="margin-top:16px">Hasil sync terakhir ({{ last.started.strftime('%Y-%m-%d %H:%M:%S') }})</h2>
-{% if not last.actions and not last.errors %}<p class="mute">Tidak ada perubahan, semua record sudah sesuai.</p>{% endif %}
-{% if last.actions %}<pre>{{ last.actions|join('\n') }}</pre>{% endif %}
-{% if last.errors %}<div class="err">{% for e in last.errors %}{{ e }}<br>{% endfor %}</div>{% endif %}
+{% set pihole = s.pihole_url and s.pihole_password %}
+<div class="head"><div><h1>DNS</h1><p>Hostname dari route aktif didaftarkan otomatis. Sync berjalan tiap {{ s.dns_sync_interval }} detik dan setiap kali config node berubah.</p></div>
+{% if pihole or cf %}<form method="post" action="/ui/dns/sync"><button class="btn primary">Sync sekarang</button></form>{% endif %}</div>
+
+{% if s.dns_dry_run %}<div class="note warn"><div><b>Mode simulasi aktif.</b> Rencana perubahan ditampilkan, tetapi tidak ada yang diterapkan. Set <code>CP_DNS_DRY_RUN=false</code> di server untuk menerapkannya.</div></div>{% endif %}
+
+<section class="panel"><div class="scroll"><table class="cards"><thead><tr><th>Penyedia</th><th>Status</th><th>Dipakai untuk</th></tr></thead><tbody>
+<tr><td class="name">Pi-hole</td><td data-l="Status"><span class="st {{ 'ok' if pihole }}">{{ 'Terpasang' if pihole else 'Belum diatur' }}</span></td><td data-l="Fungsi"><span>Jaringan internal, menuju IP internal node.<span class="sub">{% if pihole %}{{ s.pihole_url }}{% else %}Isi <code>CP_PIHOLE_URL</code> dan <code>CP_PIHOLE_PASSWORD</code> di server.{% endif %}</span></span></td></tr>
+<tr><td class="name">Cloudflare</td><td data-l="Status"><span class="st {{ 'ok' if cf }}">{{ 'DNS menyala' if cf else 'DNS mati' if cf_state.ready else 'Belum diatur' }}</span></td><td data-l="Fungsi"><span>Route Private menuju IP internal node, route Publik menuju IP publik node.<span class="sub">
+{%- if cf %}{% set missing = cf_routes|rejectattr('cf_ip')|list %}{% if not cf_routes %}Belum ada route yang memintanya. Buka route, lalu pilih Private atau Publik.{% elif missing %}Belum dibuat untuk {{ missing|map(attribute='name')|join(', ') }}, karena IP node-nya belum diisi. Isi di tab Pengaturan node.{% else %}Untuk route {{ cf_routes|map(attribute='name')|join(', ') }}.{% endif %}
+{%- elif cf_state.ready %}Token sudah terhubung untuk sertifikat, tetapi belum diizinkan membuat record DNS. <a href="/ui/certificates/cloudflare">Nyalakan</a>
+{%- else %}<a href="/ui/certificates/cloudflare">Hubungkan Cloudflare</a>{% endif %}</span></span></td></tr>
+</tbody></table></div></section>
+
+{% if last and (pihole or cf) %}
+<section class="panel"><div class="panel-head"><div><h2>Hasil sync terakhir</h2><p>{{ last.started.strftime('%Y-%m-%d %H:%M:%S') }} (waktu server)</p></div>
+{% if last.errors %}<span class="st bad">{{ last.errors|length }} error</span>{% else %}<span class="st ok">Tanpa error</span>{% endif %}</div>
+{% if last.errors %}<ul class="log" style="color:var(--bad)">{% for e in last.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% if last.actions %}<ul class="log">{% for a in last.actions %}<li>{{ a }}</li>{% endfor %}</ul>{% elif not last.errors %}<div class="panel-body mute">Tidak ada perubahan. Semua record sudah sesuai.</div>{% endif %}</section>
 {% endif %}
-</div>
-<div class="card">
-<h2>Record yang dikelola control-plane</h2>
-<table><tr><th>Provider</th><th>Nama</th><th>Tipe</th><th>Isi</th><th>Proxied</th><th>Diperbarui</th></tr>
-{% for d in records %}
-<tr><td><span class="badge">{{ d.provider }}</span></td><td><code>{{ d.name }}</code></td><td>{{ d.type }}</td><td>{{ d.content }}</td>
-<td>{{ 'ya' if d.proxied else '-' }}</td><td class="mute">{{ d.updated_at.strftime('%Y-%m-%d %H:%M') }}</td></tr>
-{% else %}<tr><td colspan="6" class="mute">Belum ada record.</td></tr>{% endfor %}
-</table>
-<p class="mute">Record yang dibuat manual di Cloudflare/Pi-hole tidak pernah diubah atau dihapus (kecuali <code>CP_DNS_ADOPT_EXISTING=true</code>).</p>
-</div>
+
+<section class="panel"><div class="panel-head"><div><h2>Record yang dikelola</h2><p>Record ini dihapus otomatis bila route-nya tidak dipakai lagi{{ '' if s.dns_delete_stale else ' (saat ini dimatikan)' }}.</p></div>
+{% if records %}<div class="filter" data-filter="#tbl-dns" data-none="#none-dns"><input type="search" placeholder="Cari hostname atau IP" aria-label="Cari record"></div>{% endif %}</div>
+{% if records %}<div class="scroll"><table class="cards" id="tbl-dns"><thead><tr><th>Hostname</th><th>Menuju</th><th>Tipe</th><th>Penyedia</th><th>Route</th><th>Diperbarui</th></tr></thead><tbody>
+{% for d in records %}<tr><td>{{ m.host_link(d.name, (urls or {}).get(d.name)) }}</td><td data-l="Menuju" class="num">{{ d.content }}</td><td data-l="Tipe">{{ d.type }}</td><td data-l="Penyedia"><span>{{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}.get(d.provider, d.provider) }}{% if d.proxied %}<span class="sub">lewat proxy</span>{% endif %}</span></td><td data-l="Route"><span>{% for r in (host_routes or {}).get(d.name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" style="display:block">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td><td data-l="Diperbarui" class="mute">{{ m.waktu(d.updated_at) }}</td></tr>{% endfor %}
+</tbody></table></div><div class="empty" id="none-dns" hidden><h3>Tidak ada record yang cocok</h3></div>
+{% else %}<div class="empty"><h3>Belum ada record</h3><p>{% if pihole or cf %}Record muncul setelah ada route aktif dengan DNS menyala.{% else %}Atur Pi-hole atau Cloudflare supaya record bisa dibuat.{% endif %}</p></div>{% endif %}</section>
 {% endblock %}

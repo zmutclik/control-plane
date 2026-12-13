@@ -1,35 +1,48 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Node - control-plane{% endblock %}
+{% block body_attr %}data-refresh="15"{% endblock %}
 {% block content %}
-<h1>Dashboard</h1>
-<div class="stats">
-  <div class="card stat"><span class="mute">Node</span><b>{{ nodes|length }}</b></div>
-  <div class="card stat"><span class="mute">Container</span><b>{{ nodes|map(attribute='containers')|map('length')|sum }}</b></div>
-  <div class="card stat"><span class="mute">Route</span><b>{{ nodes|map(attribute='routes')|map('length')|sum }}</b></div>
-  <div class="card stat"><span class="mute">Record DNS</span><b>{{ dns_count }}</b></div>
-</div>
-<div class="card">
-<h2>Node (didaftarkan otomatis oleh agent)</h2>
-{% if not nodes %}<p class="mute">Belum ada node. Jalankan agent di VM dengan <code>CP_ENROLL_TOKEN</code> yang sama dengan server.</p>{% else %}
-<table>
-<tr><th>Node</th><th>Status</th><th>Koneksi</th><th>IP internal</th><th>IP publik</th><th>Container</th><th>Route</th><th>Config Traefik</th><th>Terakhir lapor</th></tr>
+<div class="head"><div><h1>Node</h1>
+<p>Satu node adalah satu VM yang menjalankan agent. Pilih node untuk melihat container dan mengatur hostname-nya.</p></div></div>
+
+{% for n in nodes if n.status == 'pending' %}
+<div class="note warn"><div><b>{{ n.name }}</b> ({{ n.effective_internal_ip or 'IP tidak diketahui' }}) ingin bergabung. Setujui hanya bila Anda mengenali VM ini.</div>
+<a class="btn small" href="/ui/nodes/{{ n.id }}">Tinjau</a></div>
+{% endfor %}
+
+{% for c in expiring %}
+<div class="note {{ 'bad' if days_left(c) < 0 else 'warn' }}"><div>Sertifikat <b>{{ c.name }}</b> ({{ c.domains|join(', ') }}) {{ 'sudah kedaluwarsa' if days_left(c) < 0 else 'habis dalam %d hari'|format(days_left(c)) }}. Buka untuk memperpanjangnya.</div>
+<a class="btn small" href="/ui/certificates/{{ c.id }}">Lihat sertifikat</a></div>
+{% endfor %}
+
+<section class="panel">
+{% if not nodes %}
+<div class="empty"><h3>Belum ada node</h3><p>Pasang agent di sebuah VM. Setelah berjalan, VM itu muncul di sini dengan sendirinya.</p><a class="btn primary" href="/ui/add-node">Cara menambah node</a></div>
+{% else %}
+<div class="scroll"><table class="cards tight">
+<thead><tr><th>Node</th><th>Status</th><th>Alamat IP</th><th>Container</th><th>Route</th><th>Config Traefik</th><th>Terakhir lapor</th></tr></thead><tbody>
 {% for n in nodes %}
+{% set issues = n.routes|map('route_state')|selectattr('level', 'equalto', 'bad')|list|length %}
 <tr>
-<td><a href="/ui/nodes/{{ n.id }}">{{ n.name }}</a><br><span class="mute">{{ n.host_info.get('os','') }}</span></td>
-<td><span class="badge {{ 'ok' if n.status=='approved' else 'warn' if n.status=='pending' else 'bad' }}">{{ n.status }}</span></td>
-<td>{% if online(n) %}<span class="badge ok">online</span>{% else %}<span class="badge bad">offline</span>{% endif %}</td>
-<td>{{ n.effective_internal_ip }}</td><td>{{ n.effective_public_ip or '-' }}</td>
-<td>{{ n.containers|length }}</td><td>{{ n.routes|length }}</td>
-<td>{% if not n.config_hash %}<span class="mute">-</span>{% elif n.config_hash == n.config_applied_hash %}<span class="badge ok">tersinkron</span>{% else %}<span class="badge warn">menunggu agent</span>{% endif %}</td>
-<td class="mute">{{ n.last_seen.strftime('%Y-%m-%d %H:%M:%S') if n.last_seen else '-' }} UTC</td>
+<td><a class="name" href="/ui/nodes/{{ n.id }}">{{ n.name }}</a><span class="sub">{{ n.host_info.get('os','') }}</span></td>
+<td data-l="Status">{{ m.status_node(n) }}</td>
+<td data-l="Alamat IP" class="num"><span>{{ n.effective_internal_ip or '-' }}{% if n.effective_public_ip %}<span class="sub">publik {{ n.effective_public_ip }}</span>{% endif %}</span></td>
+<td data-l="Container"><span class="num">{{ n.containers|selectattr('state','equalto','running')|list|length }} dari {{ n.containers|length }} jalan</span></td>
+<td data-l="Route"><span class="num">{{ n.routes|length }}{% if issues %}<span class="sub" style="color:var(--bad)">{{ issues }} bermasalah</span>{% endif %}</span></td>
+<td data-l="Config">{% if n.status != 'approved' or not n.config_hash %}<span class="mute">-</span>{% elif n.config_hash == n.config_applied_hash %}<span class="st ok">Tersinkron</span>{% else %}<span class="st warn">Menunggu agent</span>{% endif %}</td>
+<td data-l="Lapor" class="mute">{{ m.waktu(n.last_seen) }}</td>
 </tr>
 {% endfor %}
-</table>{% endif %}
-</div>
-<div class="card">
-<h2>DNS sync</h2>
-<p>Cloudflare: {% if s.cloudflare_api_token %}<span class="badge ok">aktif</span>{% else %}<span class="badge">tidak dikonfigurasi</span>{% endif %}
-&nbsp; Pi-hole: {% if s.pihole_url %}<span class="badge ok">{{ s.pihole_url }}</span>{% else %}<span class="badge">tidak dikonfigurasi</span>{% endif %}
-{% if s.dns_dry_run %}&nbsp;<span class="badge warn">DRY-RUN</span>{% endif %}</p>
-{% if dns_last %}<p class="mute">Sync terakhir {{ dns_last.started.strftime('%H:%M:%S') }}: {{ dns_last.actions|length }} aksi, {{ dns_last.errors|length }} error. <a href="/ui/dns">Detail</a></p>{% endif %}
-</div>
+</tbody></table></div>{% endif %}
+</section>
+
+<section class="panel">
+<div class="panel-head"><div><h2>Sync DNS</h2><p>{{ dns_count }} record dikelola control-plane.{% if dns_last %} Sync terakhir menghasilkan {{ dns_last.actions|length }} aksi dan {{ dns_last.errors|length }} error.{% endif %}</p></div>
+<div class="actions">
+{% if s.dns_dry_run %}<span class="st warn">Mode simulasi</span>{% endif %}
+<span class="st {{ 'ok' if s.pihole_url and s.pihole_password }}">Pi-hole {{ 'terpasang' if s.pihole_url and s.pihole_password else 'belum diatur' }}</span>
+<span class="st {{ 'ok' if cf_dns }}">DNS Cloudflare {{ 'menyala' if cf_dns else 'mati' if cf_ready else 'belum diatur' }}</span>
+<a class="btn small" href="/ui/dns">Lihat DNS</a></div></div>
+</section>
 {% endblock %}

@@ -5,8 +5,14 @@ import hashlib
 import json
 from typing import Any
 
-from .labels import default_port
-from .models import Container, Middleware, Node, Route
+from .certs import best_certificate, decrypt_key
+from .config import get_settings
+from .labels import default_port, hosts_from_rule
+from .models import Certificate, Container, Middleware, Node, Route
+
+
+# Nama middleware bawaan; definisi dari admin atau label dengan nama ini diabaikan
+PRIVATE_MIDDLEWARE = "cp-private-only"
 
 
 def resolve_target(route: Route, node: Node, containers: dict[str, Container]) -> str | None:
@@ -37,7 +43,21 @@ def resolve_target(route: Route, node: Node, containers: dict[str, Container]) -
     return None
 
 
-def build_config(node: Node, routes: list[Route], global_middlewares: list[Middleware]) -> dict[str, Any]:
+def redact_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Salinan config untuk ditampilkan ke admin, tanpa isi sertifikat dan private key."""
+    certs = (cfg.get("tls") or {}).get("certificates")
+    if not certs:
+        return cfg
+    hidden = [{"certFile": "(isi sertifikat disembunyikan)", "keyFile": "(private key disembunyikan)"} for _ in certs]
+    return {**cfg, "tls": {**cfg["tls"], "certificates": hidden}}
+
+
+def build_config(
+    node: Node, routes: list[Route], global_middlewares: list[Middleware],
+    certificates: list[Certificate] | None = None,
+) -> dict[str, Any]:
+    allowed = [c for c in certificates or [] if any(n.id == node.id for n in c.nodes)]
+    used: dict[int, Certificate] = {}
     containers = {c.name: c for c in node.containers}
     routers: dict[str, Any] = {}
     services: dict[str, Any] = {}
@@ -51,12 +71,18 @@ def build_config(node: Node, routes: list[Route], global_middlewares: list[Middl
         router: dict[str, Any] = {"rule": r.rule, "service": r.name}
         if r.entrypoints:
             router["entryPoints"] = list(r.entrypoints)
-        if r.middlewares:
-            router["middlewares"] = list(r.middlewares)
+        # Paling depan, supaya pengunjung dari luar ditolak sebelum middleware lain berjalan
+        mws = ([PRIVATE_MIDDLEWARE] if r.dns_private and r.private_restrict else []) + list(r.middlewares or [])
+        if mws:
+            router["middlewares"] = mws
         if r.priority is not None:
             router["priority"] = r.priority
         if r.tls:
-            router["tls"] = {"certResolver": r.cert_resolver} if r.cert_resolver else {}
+            own = [best_certificate(allowed, h) for h in hosts_from_rule(r.rule)]
+            used.update({c.id: c for c in own if c})
+            # semua hostname sudah punya sertifikat sendiri -> tidak perlu minta ke Let's Encrypt
+            need_resolver = r.cert_resolver and not (own and all(own))
+            router["tls"] = {"certResolver": r.cert_resolver} if need_resolver else {}
         routers[r.name] = router
 
         lb: dict[str, Any] = {"servers": [{"url": url}]}
@@ -69,6 +95,9 @@ def build_config(node: Node, routes: list[Route], global_middlewares: list[Middl
         middlewares[m.name] = m.config
     for name, cfg in (node.label_middlewares or {}).items():
         middlewares.setdefault(name, cfg)  # middleware global menang bila nama sama
+    if any(PRIVATE_MIDDLEWARE in r.get("middlewares", []) for r in routers.values()):
+        ranges = [x.strip() for x in get_settings().private_ranges.split(",") if x.strip()]
+        middlewares[PRIVATE_MIDDLEWARE] = {"ipAllowList": {"sourceRange": ranges}}
 
     http: dict[str, Any] = {}
     if routers:
@@ -76,7 +105,13 @@ def build_config(node: Node, routes: list[Route], global_middlewares: list[Middl
         http["services"] = services
     if middlewares:
         http["middlewares"] = middlewares
-    return {"http": http} if http else {}
+    cfg: dict[str, Any] = {"http": http} if http else {}
+    if used:
+        # Traefik menerima isi PEM langsung, jadi config dan sertifikat terpasang dalam satu penulisan file
+        cfg["tls"] = {"certificates": [
+            {"certFile": c.cert_pem, "keyFile": decrypt_key(c.key_pem)} for _, c in sorted(used.items())
+        ]}
+    return cfg
 
 
 def config_hash(cfg: dict[str, Any]) -> str:

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Tambah node - control-plane{% endblock %}
+{% block content %}
+<div class="head"><div><p class="crumb"><a href="/">Node</a> / Tambah node</p><h1>Tambah node</h1><p>Pasang agent di VM yang ingin dikelola. VM itu lalu mendaftar sendiri ke server ini.</p></div></div>
+<ol class="steps">
+<li class="stack"><h2>Siapkan VM</h2><p>VM perlu Docker dan bisa mengakses <code>{{ server_url }}</code>. Salin repo control-plane ke VM, karena image agent dibuat dari sana.</p></li>
+<li class="stack"><h2>Isi pengaturan agent</h2><p>Buat file <code>deploy/node/.env</code> dengan isi berikut. Nama node harus berbeda di tiap VM, karena nama yang sama mengambil alih node lama.</p>
+<div class="copy"><pre tabindex="0">CP_SERVER_URL={{ server_url }}
+CP_ENROLL_TOKEN=GANTI_DENGAN_TOKEN
+CP_NODE_NAME=vm-b
+CP_INTERVAL=15</pre><button type="button" class="btn small" data-copy>Salin</button></div>
+<p class="mute">Token adalah nilai <code>CP_ENROLL_TOKEN</code> di pengaturan server. Nilainya tidak ditampilkan di sini karena siapa pun yang memilikinya bisa mendaftarkan node.</p></li>
+<li class="stack"><h2>Jalankan</h2><p>Perintah ini menyalakan Traefik dan agent. Port 80 dan 443 di VM harus kosong.</p>
+<div class="copy"><pre tabindex="0">cd deploy/node
+docker compose up -d --build</pre><button type="button" class="btn small" data-copy>Salin</button></div></li>
+<li class="stack"><h2>Periksa</h2><p>Node muncul di <a href="/">daftar node</a> dalam beberapa detik.{% if not s.auto_approve %} Setujui node itu supaya mulai menerima route.{% endif %} Bila tidak muncul, lihat log agent di VM:</p>
+<div class="copy"><pre tabindex="0">docker logs cp-agent</pre><button type="button" class="btn small" data-copy>Salin</button></div></li>
+</ol>
+{% endblock %}

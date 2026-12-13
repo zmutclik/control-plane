@@ -1,36 +1,33 @@
+{% import "_macros.html" as m with context %}
+{% set path = request.url.path %}
 <!doctype html>
 <html lang="id">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}control-plane{% endblock %}</title>
-<style>
-:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2433;--mute:#6b7280;--line:#e5e7eb;--acc:#2563eb;--ok:#15803d;--warn:#b45309;--bad:#b91c1c}
-*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
-header{background:#111827;color:#fff;padding:10px 24px;display:flex;gap:24px;align-items:center}
-header a{color:#d1d5db;text-decoration:none}header a:hover{color:#fff}header b{color:#fff;margin-right:12px}
-main{max-width:1200px;margin:0 auto;padding:24px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px;margin-bottom:20px}
-h1{font-size:20px;margin:0 0 16px}h2{font-size:16px;margin:0 0 12px}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--mute);font-weight:600;font-size:12px;text-transform:uppercase}
-code,pre{font-family:ui-monospace,monospace;font-size:12px}pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:6px;overflow:auto;max-height:420px}
-.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#e5e7eb}
-.ok{background:#dcfce7;color:var(--ok)}.warn{background:#fef3c7;color:var(--warn)}.bad{background:#fee2e2;color:var(--bad)}.info{background:#dbeafe;color:var(--acc)}
-.mute{color:var(--mute)}a{color:var(--acc)}
-input,select{padding:5px 8px;border:1px solid var(--line);border-radius:5px;font:inherit}input[type=text]{min-width:180px}
-button{padding:5px 12px;border:0;border-radius:5px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
-button.danger{background:var(--bad)}button.sec{background:#6b7280}
-form.inline{display:inline}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.grid{display:grid;grid-template-columns:180px 1fr;gap:8px 16px;align-items:center}
-.err{background:#fee2e2;color:var(--bad);padding:8px 12px;border-radius:6px;margin-bottom:16px}
-.stats{display:flex;gap:16px}.stat{flex:1}.stat b{font-size:24px;display:block}
-</style>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+<script src="/static/app.js?v={{ asset_version }}" defer></script>
 </head>
-<body>
-<header><b>control-plane</b><a href="/">Dashboard</a><a href="/ui/dns">DNS</a><a href="/ui/audit">Audit log</a><a href="/docs">API</a></header>
-<main>
-{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<body {% block body_attr %}{% endblock %}>
+<a class="skip" href="#isi">Lewati ke isi</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="/">control-plane</a>
+  <nav aria-label="Utama">
+    <a href="/" {{ 'aria-current=page' if path == '/' or path.startswith(('/ui/nodes', '/ui/routes')) }}>Node</a>
+    <a href="/ui/dns" {{ 'aria-current=page' if path == '/ui/dns' }}>DNS</a>
+    <a href="/ui/certificates" {{ 'aria-current=page' if path.startswith('/ui/certificates') }}>Sertifikat</a>
+    <a href="/ui/audit" {{ 'aria-current=page' if path == '/ui/audit' }}>Riwayat</a>
+    <a href="/docs">API</a>
+  </nav>
+  <a class="btn small" href="/ui/add-node">Tambah node</a>
+</div></header>
+<main id="isi">
+{% if error %}<div class="note bad" role="alert"><div><b>Belum tersimpan.</b> {{ error }}</div></div>{% endif %}
+{% if ok_message %}<div class="note ok" role="status"><div>{{ ok_message }}</div></div>{% endif %}
 {% block content %}{% endblock %}
 </main>
+<dialog id="confirm" aria-labelledby="confirm-h"><header><h2 id="confirm-h"></h2><p></p></header><div class="fields"></div>
+<footer><button type="button" class="btn" data-close autofocus>Batal</button><button type="button" class="btn danger" data-yes></button></footer></dialog>
 </body>
 </html>

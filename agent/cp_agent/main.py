@@ -66,6 +66,10 @@ class Agent:
     def _hash_file(self) -> Path:
         return self.cfg.state_dir / "applied-hash"
 
+    def _applied_hash(self) -> str:
+        # File config hilang (mis. volume diganti) -> anggap belum diterapkan supaya ditulis ulang
+        return self._read(self._hash_file) if self.cfg.traefik_file.exists() else ""
+
     def _read(self, p: Path) -> str:
         return p.read_text().strip() if p.exists() else ""
 
@@ -129,7 +133,7 @@ class Agent:
             "internal_ip": self.detect_internal_ip(),
             "public_ip": self.detect_public_ip(),
             "docker_network": self.cfg.docker_network,
-            "applied_hash": self._read(self._hash_file),
+            "applied_hash": self._applied_hash(),
             "host": host_info(self.docker),
             "containers": collect_containers(self.docker),
         }
@@ -164,6 +168,9 @@ class Agent:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.tmp")
         header = "# Dikelola oleh control-plane agent. JANGAN diedit manual, ubah lewat server.\n"
+        # Bisa memuat private key sertifikat, jadi hanya pemilik (root) yang boleh membaca
+        tmp.unlink(missing_ok=True)
+        tmp.touch(mode=0o600)
         tmp.write_text(header + yaml.safe_dump(config or {}, sort_keys=False, allow_unicode=True))
         os.replace(tmp, path)  # atomik: Traefik tidak pernah membaca file setengah jadi
 
@@ -185,7 +192,7 @@ class Agent:
         """Long-poll ke server: bangunkan loop utama begitu config diubah di server."""
         while not self.stop.is_set():
             try:
-                r = self.http.get("/api/agent/wait", params={"hash": self._read(self._hash_file), "timeout": 25},
+                r = self.http.get("/api/agent/wait", params={"hash": self._applied_hash(), "timeout": 25},
                                   headers=self._auth(), timeout=40)
                 if r.status_code == 200 and r.json().get("changed"):
                     self.wake.set()

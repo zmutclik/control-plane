@@ -1,27 +1,38 @@
 """Web UI sederhana (Jinja2, tanpa build frontend)."""
+import json
+import re
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import app_settings
+from ..acme_worker import create_order, retry_now
+from ..cert_ops import acme_order, delete_certificate, save_certificate
+from ..certs import CertError, best_certificate
 from ..config import get_settings
 from ..db import get_db
 from ..dns import sync as dns_sync
+from ..dns.cloudflare import CloudflareProvider
 from ..inventory import audit, node_config, refresh_node_config
 from ..labels import hosts_from_rule
-from ..models import AuditLog, DnsRecord, Node, Route, utcnow
+from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import RouteCreate, RoutePatch
 from ..security import require_admin
+from ..traefik import redact_config, resolve_target
 
 router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
-templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+templates = Jinja2Templates(
+    directory=str(Path(__file__).parent / "templates"),
+    context_processors=[lambda request: {"ok_message": _OK.get(request.query_params.get("ok", ""))}],
+)
 
 
 def _online(node: Node) -> bool:
@@ -30,7 +41,75 @@ def _online(node: Node) -> bool:
     return utcnow() - node.last_seen < timedelta(seconds=get_settings().node_offline_after)
 
 
-templates.env.globals.update(online=_online, hosts_from_rule=hosts_from_rule)
+def route_state(r: Route) -> dict[str, str]:
+    """Status route untuk ditampilkan, beserta alasan bila tidak melayani."""
+    def state(level: str, label: str, help: str) -> dict[str, str]:
+        return {"level": level, "label": label, "help": help}
+
+    node = r.node
+    if not r.enabled:
+        return state("", "Nonaktif", "Route dimatikan di server.")
+    if node.status != "approved":
+        return state("warn", "Tertahan", "Node belum disetujui atau dinonaktifkan, jadi route tidak dikirim.")
+    containers = {c.name: c for c in node.containers}
+    if not resolve_target(r, node, containers):
+        c = containers.get(r.container_name)
+        if c is None:
+            return state("bad", "Container tidak ada", f"Container {r.container_name} tidak ditemukan di node ini.")
+        if c.state != "running":
+            return state("bad", "Container tidak jalan", f"Route aktif lagi setelah container {c.name} dijalankan.")
+        return state("bad", "Tujuan tidak terjangkau", "Container tidak punya IP atau port yang bisa dihubungi Traefik.")
+    if node.config_hash != node.config_applied_hash:
+        return state("warn", "Menunggu agent", "Perubahan sudah disimpan, agent belum menerapkannya.")
+    return state("ok", "Diterapkan", "Config route ini sudah ditulis agent untuk Traefik.")
+
+
+def host_url(r: Route, host: str) -> str:
+    """Alamat yang dibuka pengguna untuk hostname route ini. Kosong bila bukan hostname biasa."""
+    if not re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*", host):
+        return ""
+    # Route yang dibatasi ke satu path akan 404 di "/", jadi sertakan path-nya
+    paths = re.findall(r"(?<![!A-Za-z])Path(?:Prefix)?\(\s*[`\"](/[^`\"]*)[`\"]\s*\)", r.rule)
+    return f"{'https' if r.tls else 'http'}://{host}{quote(paths[0]) if len(paths) == 1 else ''}"
+
+
+# Pesan sukses dipilih lewat kode, supaya isi URL tidak bisa menampilkan teks sembarang
+_OK = {
+    "node": "Pengaturan node disimpan.",
+    "node-deleted": "Node dihapus.",
+    "created": "Route dibuat. Agent menerapkannya dalam beberapa detik.",
+    "saved": "Perubahan route disimpan. Agent menerapkannya dalam beberapa detik.",
+    "deleted": "Route dihapus.",
+    "disabled": "Route dinonaktifkan.",
+    "reset": "Route kembali mengikuti label saat agent melapor berikutnya.",
+    "cert": "Sertifikat disimpan. Node yang dicentang menerimanya dalam beberapa detik bila punya route yang cocok.",
+    "requested": "Permintaan dikirim ke Let's Encrypt. Biasanya selesai dalam 1 sampai 2 menit.",
+    "order-deleted": "Permintaan sertifikat dihapus.",
+    "cf": "Token Cloudflare benar dan sudah disimpan.",
+    "cf-saved": "Pengaturan Cloudflare disimpan.",
+    "cf-deleted": "Token Cloudflare dihapus dari control-plane.",
+    "cert-deleted": "Sertifikat dihapus.",
+    "dns": "Sync DNS selesai dijalankan.",
+}
+
+
+def _expiring(db: Session) -> list[Certificate]:
+    """Sertifikat yang perlu perhatian. Yang dari Let's Encrypt hanya bila perpanjangannya terlambat."""
+    auto = set(db.scalars(select(AcmeOrder.certificate_id).where(AcmeOrder.certificate_id.is_not(None))))
+    return [c for c in db.scalars(select(Certificate).order_by(Certificate.not_after))
+            if days_left(c) < (14 if c.id in auto else 30)]
+
+
+def days_left(c: Certificate) -> int:
+    return (c.not_after - utcnow()).days
+
+
+_STATIC = Path(__file__).parent / "static"
+templates.env.filters["route_state"] = route_state
+templates.env.globals.update(
+    online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
+    asset_version=int(max(f.stat().st_mtime for f in _STATIC.iterdir())),
+)
 
 
 def _back(url: str) -> RedirectResponse:
@@ -39,6 +118,15 @@ def _back(url: str) -> RedirectResponse:
 
 def _csv(v: str) -> list[str]:
     return [x.strip() for x in v.split(",") if x.strip()]
+
+
+def _cf_fields(target: str) -> dict[str, bool]:
+    return {"dns_public": target == "public", "dns_private": target == "private"}
+
+
+def _cf_routes(db: Session) -> list[Route]:
+    """Route aktif yang meminta record di Cloudflare."""
+    return list(db.scalars(select(Route).where(Route.enabled, or_(Route.dns_public, Route.dns_private)).order_by(Route.name)))
 
 
 def _err(e: ValidationError) -> str:
@@ -50,7 +138,16 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
     dns_count = db.scalar(select(func.count()).select_from(DnsRecord)) or 0
     return templates.TemplateResponse(request, "dashboard.html", {
+        "expiring": _expiring(db),
+        "cf_dns": bool(app_settings.cloudflare_dns_token(db, get_settings())), "cf_ready": _cf_state(db)["ready"],
         "nodes": nodes, "dns_count": dns_count, "dns_last": dns_sync.last_result, "s": get_settings(),
+    })
+
+
+@router.get("/ui/add-node")
+def add_node(request: Request):
+    return templates.TemplateResponse(request, "add_node.html", {
+        "server_url": str(request.base_url).rstrip("/"), "s": get_settings(),
     })
 
 
@@ -60,8 +157,9 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
     if node is None:
         raise HTTPException(404)
     import yaml
-    cfg = yaml.safe_dump(node_config(db, node), sort_keys=False, allow_unicode=True)
-    return templates.TemplateResponse(request, "node.html", {"node": node, "cfg": cfg, "error": error})
+    cfg = yaml.safe_dump(redact_config(node_config(db, node)), sort_keys=False, allow_unicode=True)
+    return templates.TemplateResponse(request, "node.html", {
+        "node": node, "cfg": cfg, "error": error, "cf_dns": bool(app_settings.cloudflare_dns_token(db, get_settings()))})
 
 
 @router.post("/ui/nodes/{node_id}")
@@ -78,7 +176,7 @@ def node_update(
     audit(db, user, "node.update", f"{node.name} status={status}")
     refresh_node_config(db, node, user)
     db.commit()
-    return _back(f"/ui/nodes/{node_id}")
+    return _back(f"/ui/nodes/{node_id}?ok=node")
 
 
 @router.post("/ui/nodes/{node_id}/delete")
@@ -89,43 +187,52 @@ def node_delete(node_id: int, db: Session = Depends(get_db), user: str = Depends
         db.delete(node)
         db.commit()
         dns_sync.request_dns_sync()
-    return _back("/")
+    return _back("/?ok=node-deleted")
 
 
 @router.post("/ui/nodes/{node_id}/expose")
 def expose_container(
     node_id: int, container_name: str = Form(...), hostnames: str = Form(...), port: str = Form(""),
-    dns_public: bool = Form(False), db: Session = Depends(get_db), user: str = Depends(require_admin),
+    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_admin),
 ):
     """Buat route manual untuk container yang tidak punya label."""
     name = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in container_name)
     try:
         data = RouteCreate(
             node_id=node_id, name=name, container_name=container_name, hostnames=_csv(hostnames),
-            container_port=int(port) if port.strip().isdigit() else None, dns_public=dns_public,
+            container_port=int(port) if port.strip().isdigit() else None, **_cf_fields(cf_target),
         )
         create_route(db, data, user)
     except ValidationError as e:
-        return _back(f"/ui/nodes/{node_id}?error=" + quote(str(_err(e))))
+        return _back(f"/ui/nodes/{node_id}?error=" + quote(str(_err(e))) + "#container")
     except HTTPException as e:
-        return _back(f"/ui/nodes/{node_id}?error=" + quote(str(e.detail)))
-    return _back(f"/ui/nodes/{node_id}")
+        return _back(f"/ui/nodes/{node_id}?error=" + quote(str(e.detail)) + "#container")
+    return _back(f"/ui/nodes/{node_id}?ok=created#route")
 
 
 @router.post("/ui/nodes/{node_id}/routes")
 def add_manual_route(
     node_id: int, name: str = Form(...), hostnames: str = Form(...), target_url: str = Form(...),
-    dns_public: bool = Form(False), db: Session = Depends(get_db), user: str = Depends(require_admin),
+    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_admin),
 ):
     """Route ke layanan non-docker (mis. SIMRS di VM lain): target_url langsung."""
     try:
         create_route(db, RouteCreate(node_id=node_id, name=name.strip(), hostnames=_csv(hostnames),
-                                     target_url=target_url.strip(), dns_public=dns_public), user)
+                                     target_url=target_url.strip(), **_cf_fields(cf_target)), user)
     except ValidationError as e:
         return _back(f"/ui/nodes/{node_id}?error=" + quote(str(_err(e))))
     except HTTPException as e:
         return _back(f"/ui/nodes/{node_id}?error=" + quote(str(e.detail)))
-    return _back(f"/ui/nodes/{node_id}")
+    return _back(f"/ui/nodes/{node_id}?ok=created#route")
+
+
+def _own_certs(db: Session, r: Route) -> list[dict]:
+    """Sertifikat milik sendiri yang cocok untuk tiap hostname route, dan apakah node-nya sudah diizinkan."""
+    certs, out = list(db.scalars(select(Certificate))), []
+    for h in hosts_from_rule(r.rule):
+        allowed = best_certificate([c for c in certs if r.node in c.nodes], h)
+        out.append({"host": h, "cert": allowed or best_certificate(certs, h), "allowed": allowed is not None})
+    return out
 
 
 @router.get("/ui/routes/{route_id}")
@@ -133,7 +240,8 @@ def route_edit(request: Request, route_id: int, db: Session = Depends(get_db), e
     r = db.get(Route, route_id)
     if r is None:
         raise HTTPException(404)
-    return templates.TemplateResponse(request, "route.html", {"r": r, "error": error})
+    return templates.TemplateResponse(request, "route.html", {"r": r, "error": error, "own_certs": _own_certs(db, r),
+        "cf_dns": bool(app_settings.cloudflare_dns_token(db, get_settings()))})
 
 
 @router.post("/ui/routes/{route_id}")
@@ -143,7 +251,8 @@ def route_save(
     container_port: str = Form(""), scheme: str = Form("http"), entrypoints: str = Form(""),
     middlewares: str = Form(""), cert_resolver: str = Form(""), priority: str = Form(""),
     tls: bool = Form(False), enabled: bool = Form(False), pass_host_header: bool = Form(False),
-    dns_internal: bool = Form(False), dns_public: bool = Form(False), dns_proxied: str = Form(""),
+    dns_internal: bool = Form(False), cf_target: str = Form("none"), private_restrict: bool = Form(False),
+    dns_proxied: str = Form(""),
     db: Session = Depends(get_db), user: str = Depends(require_admin),
 ):
     r = db.get(Route, route_id)
@@ -156,13 +265,13 @@ def route_save(
             scheme=scheme, entrypoints=_csv(entrypoints), middlewares=_csv(middlewares),
             cert_resolver=cert_resolver.strip(), priority=int(priority) if priority.strip().lstrip("-").isdigit() else None,
             tls=tls, enabled=enabled, pass_host_header=pass_host_header,
-            dns_internal=dns_internal, dns_public=dns_public,
+            dns_internal=dns_internal, private_restrict=private_restrict, **_cf_fields(cf_target),
             dns_proxied={"": None, "true": True, "false": False}.get(dns_proxied),
         )
     except ValidationError as e:
         return _back(f"/ui/routes/{route_id}?error=" + quote(str(_err(e))))
     patch_route(db, r, data, user)
-    return _back(f"/ui/nodes/{r.node_id}")
+    return _back(f"/ui/routes/{route_id}?ok=saved")
 
 
 @router.post("/ui/routes/{route_id}/delete")
@@ -171,8 +280,8 @@ def route_delete(route_id: int, db: Session = Depends(get_db), user: str = Depen
     if r is None:
         raise HTTPException(404)
     node_id = r.node_id
-    delete_route(db, r, user)
-    return _back(f"/ui/nodes/{node_id}")
+    result = delete_route(db, r, user)
+    return _back(f"/ui/nodes/{node_id}?ok={result}#route")
 
 
 @router.post("/ui/routes/{route_id}/reset")
@@ -181,21 +290,257 @@ def route_reset(route_id: int, db: Session = Depends(get_db), user: str = Depend
     if r is None:
         raise HTTPException(404)
     reset_route(db, r, user)
-    return _back(f"/ui/nodes/{r.node_id}")
+    return _back(f"/ui/routes/{route_id}?ok=reset")
+
+
+# ---------- sertifikat ----------
+_MAX_CERT_FILE = 256 * 1024
+
+
+def _cert_input(file: UploadFile | None, text: str) -> bytes:
+    data = file.file.read(_MAX_CERT_FILE + 1) if file and file.filename else b""
+    if len(data) > _MAX_CERT_FILE:
+        raise CertError(f"File {file.filename} terlalu besar untuk sebuah sertifikat.")
+    return data if data.strip() else text.encode()
+
+
+def _matching_routes(db: Session, cert: Certificate) -> list[dict]:
+    """Route HTTPS yang hostname-nya dicakup sertifikat ini."""
+    out = []
+    for r in db.scalars(select(Route).where(Route.enabled, Route.tls).order_by(Route.name)):
+        if any(best_certificate([cert], h) for h in hosts_from_rule(r.rule)):
+            out.append({"route": r, "allowed": r.node in cert.nodes})
+    return out
+
+
+@router.get("/ui/certificates")
+def certificates_page(request: Request, db: Session = Depends(get_db)):
+    certs = list(db.scalars(select(Certificate).order_by(Certificate.name)))
+    return templates.TemplateResponse(request, "certificates.html", {
+        "certs": [{"c": c, "routes": _matching_routes(db, c), "order": acme_order(db, c)} for c in certs],
+        "orders": list(db.scalars(select(AcmeOrder).where(AcmeOrder.certificate_id.is_(None)).order_by(AcmeOrder.id))),
+        "busy": db.scalar(select(func.count()).select_from(AcmeOrder).where(AcmeOrder.status.in_(["pending", "running"]))),
+        "cf": _cf_state(db),
+    })
+
+
+# ---------- Cloudflare + Let's Encrypt ----------
+def _cf_state(db: Session) -> dict:
+    own, env = bool(app_settings.get(db, app_settings.CF_TOKEN)), bool(get_settings().cloudflare_api_token)
+    return {"own": own, "env": env, "ready": own or env, "zones": app_settings.cloudflare_zones(db) if own else [],
+            "dns": bool(app_settings.cloudflare_dns_token(db, get_settings())),
+            "dns_own": app_settings.get(db, app_settings.CF_DNS_SYNC) == "1"}
+
+
+def _cf_page(request: Request, db: Session, error: str = ""):
+    return templates.TemplateResponse(request, "cloudflare.html", {
+        "cf": _cf_state(db), "cf_routes": _cf_routes(db), "error": error, "s": get_settings(),
+    }, status_code=422 if error else 200)
+
+
+@router.get("/ui/certificates/cloudflare")
+def cloudflare_page(request: Request, db: Session = Depends(get_db)):
+    return _cf_page(request, db)
+
+
+def _check_cloudflare(token: str) -> list[str]:
+    provider = CloudflareProvider(token)
+    try:
+        return sorted(provider.zones())
+    finally:
+        provider.close()
+
+
+@router.post("/ui/certificates/cloudflare")
+def cloudflare_save(
+    request: Request, token: str = Form(""), dns_sync_on: bool = Form(False),
+    db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    token = token.strip()
+    if token:
+        try:
+            zones = _check_cloudflare(token)
+        except Exception as e:
+            return _cf_page(request, db, f"Cloudflare menolak token ini atau tidak bisa dihubungi. {str(e)[:200]}")
+        if not zones:
+            return _cf_page(request, db, "Token benar, tetapi tidak punya akses ke domain mana pun. "
+                            "Tambahkan izin Zone:Read dan DNS:Edit untuk domain Anda.")
+        app_settings.put(db, app_settings.CF_TOKEN, token, secret=True)
+        app_settings.put(db, app_settings.CF_ZONES, json.dumps(zones))
+    elif not app_settings.get(db, app_settings.CF_TOKEN):
+        return _cf_page(request, db, "Token belum diisi.")
+    app_settings.put(db, app_settings.CF_DNS_SYNC, "1" if dns_sync_on else "0")
+    audit(db, user, "cloudflare.save", f"token={'diganti' if token else 'tetap'} dns_publik={'ya' if dns_sync_on else 'tidak'}")
+    db.commit()
+    dns_sync.request_dns_sync()
+    return _back(f"/ui/certificates?ok={'cf' if token else 'cf-saved'}")
+
+
+@router.post("/ui/certificates/cloudflare/delete")
+def cloudflare_delete(db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    app_settings.drop(db, app_settings.CF_TOKEN, app_settings.CF_ZONES, app_settings.CF_DNS_SYNC)
+    audit(db, user, "cloudflare.delete")
+    db.commit()
+    return _back("/ui/certificates?ok=cf-deleted")
+
+
+def _le_page(request: Request, db: Session, domains: str | None = None, node_ids: list[int] | None = None,
+             email: str | None = None, error: str = ""):
+    nodes, cf = list(db.scalars(select(Node).order_by(Node.name))), _cf_state(db)
+    if domains is None:
+        domains = f"*.{cf['zones'][0]}, {cf['zones'][0]}" if len(cf["zones"]) == 1 else ""
+    return templates.TemplateResponse(request, "letsencrypt.html", {
+        "cf": cf, "nodes": nodes, "domains": domains, "error": error, "s": get_settings(),
+        "email": app_settings.get(db, app_settings.ACME_EMAIL) if email is None else email,
+        "node_ids": [n.id for n in nodes if n.status == "approved"] if node_ids is None else node_ids,
+    }, status_code=422 if error else 200)
+
+
+@router.get("/ui/certificates/letsencrypt")
+def letsencrypt_page(request: Request, db: Session = Depends(get_db)):
+    return _le_page(request, db)
+
+
+@router.post("/ui/certificates/letsencrypt")
+def letsencrypt_request(
+    request: Request, domains: str = Form(""), email: str = Form(""), agree: bool = Form(False),
+    nodes: list[int] = Form([]), db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    try:
+        if not agree:
+            raise CertError("Ketentuan layanan Let's Encrypt belum disetujui.")
+        app_settings.put(db, app_settings.ACME_EMAIL, email.strip())
+        create_order(db, re.split(r"[,\s]+", domains), nodes, user)
+    except CertError as e:
+        db.rollback()
+        return _le_page(request, db, domains, nodes, email, str(e))
+    return _back("/ui/certificates?ok=requested")
+
+
+def _order(db: Session, order_id: int) -> AcmeOrder:
+    order = db.get(AcmeOrder, order_id)
+    if order is None:
+        raise HTTPException(404)
+    return order
+
+
+@router.post("/ui/certificates/orders/{order_id}/retry")
+def order_retry(order_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    order = _order(db, order_id)
+    if order.status != "running":
+        audit(db, user, "certificate.request", f"domain={','.join(order.domains)} (diminta ulang)")
+        retry_now(db, order)
+    return _back("/ui/certificates?ok=requested")
+
+
+@router.post("/ui/certificates/orders/{order_id}/delete")
+def order_delete(order_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    order = _order(db, order_id)
+    if order.certificate_id is not None:
+        raise HTTPException(409, "sertifikat sudah terbit, hapus dari halaman sertifikatnya")
+    audit(db, user, "certificate.delete", f"permintaan domain={','.join(order.domains)}")
+    db.delete(order)
+    db.commit()
+    return _back("/ui/certificates?ok=order-deleted")
+
+
+def _cert_form(request: Request, db: Session, cert: Certificate | None, name: str = "", error: str = "",
+               node_ids: list[int] | None = None):
+    nodes = list(db.scalars(select(Node).order_by(Node.name)))
+    if node_ids is None:
+        node_ids = [n.id for n in cert.nodes] if cert else [n.id for n in nodes if n.status == "approved"]
+    return templates.TemplateResponse(request, "certificate.html", {
+        "c": cert, "name": name, "nodes": nodes, "node_ids": node_ids, "error": error, "s": get_settings(),
+        "routes": _matching_routes(db, cert) if cert else [], "order": acme_order(db, cert) if cert else None,
+    }, status_code=422 if error else 200)
+
+
+@router.get("/ui/certificates/new")
+def certificate_new(request: Request, db: Session = Depends(get_db)):
+    return _cert_form(request, db, None)
+
+
+@router.get("/ui/certificates/{cert_id}")
+def certificate_edit(request: Request, cert_id: int, db: Session = Depends(get_db)):
+    cert = db.get(Certificate, cert_id)
+    if cert is None:
+        raise HTTPException(404)
+    return _cert_form(request, db, cert)
+
+
+# decorator terdalam didaftarkan lebih dulu, jadi "new" harus paling dekat ke fungsi
+@router.post("/ui/certificates/{cert_id}")
+@router.post("/ui/certificates/new")
+def certificate_save(
+    request: Request, cert_id: int | None = None, name: str = Form(""), nodes: list[int] = Form([]),
+    cert_file: UploadFile | None = File(None), cert_text: str = Form(""),
+    chain_file: UploadFile | None = File(None), chain_text: str = Form(""),
+    key_file: UploadFile | None = File(None), key_text: str = Form(""),
+    db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    name = name.strip()
+    row = db.get(Certificate, cert_id) if cert_id is not None else Certificate(name=name)
+    if row is None:
+        raise HTTPException(404)
+    try:
+        if cert_id is None:
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", name):
+                raise CertError("Nama hanya boleh huruf, angka, titik, strip, atau garis bawah.")
+            if db.scalar(select(Certificate).where(Certificate.name == name)):
+                raise CertError(f"Nama '{name}' sudah dipakai. Untuk memperpanjang, buka sertifikat itu lalu ganti filenya.")
+        save_certificate(db, row, user, node_ids=nodes, cert=_cert_input(cert_file, cert_text),
+                         chain=_cert_input(chain_file, chain_text), key=_cert_input(key_file, key_text))
+    except CertError as e:
+        db.rollback()
+        cert = db.get(Certificate, cert_id) if cert_id is not None else None
+        return _cert_form(request, db, cert, name, str(e), nodes)
+    return _back("/ui/certificates?ok=cert")
+
+
+@router.post("/ui/certificates/{cert_id}/delete")
+def certificate_delete(cert_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    cert = db.get(Certificate, cert_id)
+    if cert is None:
+        raise HTTPException(404)
+    delete_certificate(db, cert, user)
+    return _back("/ui/certificates?ok=cert-deleted")
+
+
+def _host_urls(db: Session) -> dict[str, str]:
+    """Hostname -> alamat yang bisa dibuka, dari route aktif. Bila ada beberapa, pilih yang path-nya terpendek."""
+    urls: dict[str, str] = {}
+    for r in db.scalars(select(Route).join(Node).where(Route.enabled, Node.status == "approved").order_by(Route.id)):
+        for h in hosts_from_rule(r.rule):
+            u = host_url(r, h)
+            if u and (h not in urls or len(u) < len(urls[h])):
+                urls[h] = u
+    return urls
+
+
+def _host_routes(db: Session) -> dict[str, list[Route]]:
+    """Hostname -> route yang memakainya, termasuk yang nonaktif, untuk link ke editor."""
+    out: dict[str, list[Route]] = {}
+    for r in db.scalars(select(Route).order_by(Route.name, Route.id)):
+        for h in hosts_from_rule(r.rule):
+            out.setdefault(h, []).append(r)
+    return out
 
 
 @router.get("/ui/dns")
 def dns_page(request: Request, db: Session = Depends(get_db)):
     records = list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
     return templates.TemplateResponse(request, "dns.html", {
-        "records": records, "last": dns_sync.last_result, "s": get_settings(),
+        "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": bool(app_settings.cloudflare_dns_token(db, get_settings())),
+        "cf_state": _cf_state(db),
+        "cf_routes": _cf_routes(db),
+        "last": dns_sync.last_result, "s": get_settings(),
     })
 
 
 @router.post("/ui/dns/sync")
 def dns_sync_now(db: Session = Depends(get_db)):
     dns_sync.run_sync(db)
-    return _back("/ui/dns")
+    return _back("/ui/dns?ok=dns")
 
 
 @router.get("/ui/audit")

@@ -1,18 +1,21 @@
 """Admin API (HTTP Basic). Dokumentasi interaktif: /docs"""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..cert_ops import delete_certificate, save_certificate
+from ..certs import CertError
 from ..db import get_db
 from ..dns.sync import run_sync
 from ..inventory import audit, node_config, refresh_all_nodes, refresh_node_config
-from ..models import AuditLog, Container, DnsRecord, Middleware, Node, Route
+from ..models import AuditLog, Certificate, Container, DnsRecord, Middleware, Node, Route
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import (
-    ContainerOut, DnsRecordOut, MiddlewareIn, MiddlewareOut, NodeOut, NodePatch,
+    CertificateIn, CertificateOut, ContainerOut, DnsRecordOut, MiddlewareIn, MiddlewareOut, NodeOut, NodePatch,
     RouteCreate, RouteOut, RoutePatch, SyncOut,
 )
 from ..security import require_admin
+from ..traefik import redact_config
 
 router = APIRouter(prefix="/api", tags=["admin"])
 
@@ -61,7 +64,7 @@ def delete_node(node_id: int, db: Session = Depends(get_db), user: str = Depends
 
 @router.get("/nodes/{node_id}/config")
 def preview_config(node_id: int, db: Session = Depends(get_db), _: str = Depends(require_admin)):
-    return node_config(db, _node(db, node_id))
+    return redact_config(node_config(db, _node(db, node_id)))
 
 
 @router.get("/containers", response_model=list[ContainerOut])
@@ -132,6 +135,35 @@ def delete_middleware(name: str, db: Session = Depends(get_db), user: str = Depe
     db.flush()
     refresh_all_nodes(db, user)
     db.commit()
+    return {"deleted": name}
+
+
+# ---------- sertifikat milik sendiri ----------
+@router.get("/certificates", response_model=list[CertificateOut])
+def list_certificates(db: Session = Depends(get_db), _: str = Depends(require_admin)):
+    return list(db.scalars(select(Certificate).order_by(Certificate.name)))
+
+
+@router.put("/certificates/{name}", response_model=CertificateOut)
+def put_certificate(
+    body: CertificateIn, name: str = Path(pattern=r"^[A-Za-z0-9._-]{1,100}$"),
+    db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    row = db.scalar(select(Certificate).where(Certificate.name == name)) or Certificate(name=name)
+    try:
+        return save_certificate(db, row, user, cert=body.cert.encode(), key=body.key.encode(),
+                                chain=body.chain.encode(), node_ids=body.nodes)
+    except CertError as e:
+        db.rollback()
+        raise HTTPException(422, str(e)) from None
+
+
+@router.delete("/certificates/{name}")
+def remove_certificate(name: str, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    row = db.scalar(select(Certificate).where(Certificate.name == name))
+    if row is None:
+        raise HTTPException(404, "sertifikat tidak ditemukan")
+    delete_certificate(db, row, user)
     return {"deleted": name}
 
 
