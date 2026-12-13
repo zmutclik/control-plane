@@ -1,3 +1,5 @@
+<img src="server/app/web/static/logo.svg" width="72" alt="">
+
 # control-plane
 
 Pusat konfigurasi **Traefik multi-VM** dengan **agent otomatis** dan **sync DNS** ke
