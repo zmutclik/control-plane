@@ -25,8 +25,12 @@
 
 <section class="panel"><div class="panel-head"><div><h2>Record yang dikelola</h2><p>Record ini dihapus otomatis bila route-nya tidak dipakai lagi{{ '' if s.dns_delete_stale else ' (saat ini dimatikan)' }}.</p></div>
 {% if records %}<div class="filter" data-filter="#tbl-dns" data-none="#none-dns"><input type="search" placeholder="Cari hostname atau IP" aria-label="Cari record"></div>{% endif %}</div>
-{% if records %}<div class="scroll"><table class="cards" id="tbl-dns"><thead><tr><th>Hostname</th><th>Menuju</th><th>Tipe</th><th>Penyedia</th><th>Route</th><th>Diperbarui</th></tr></thead><tbody>
-{% for d in records %}<tr><td>{{ m.host_link(d.name, (urls or {}).get(d.name)) }}</td><td data-l="Menuju" class="num">{{ d.content }}</td><td data-l="Tipe">{{ d.type }}</td><td data-l="Penyedia"><span>{{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}.get(d.provider, d.provider) }}{% if d.proxied %}<span class="sub">lewat proxy</span>{% endif %}</span></td><td data-l="Route"><span>{% for r in (host_routes or {}).get(d.name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" style="display:block">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td><td data-l="Diperbarui" class="mute">{{ m.waktu(d.updated_at) }}</td></tr>{% endfor %}
+{% if records %}<div class="scroll"><table class="cards" id="tbl-dns"><thead><tr><th>Hostname</th><th>Menuju</th><th>Route</th><th>Diperbarui</th></tr></thead><tbody>
+{% for name, rs in records|groupby('name') %}<tr><td>{{ m.host_link(name, (urls or {}).get(name)) }}</td>
+<td data-l="Menuju"><span>{% for d in rs %}<span style="display:block"><span class="num">{{ d.content }}</span> <span class="mute">{{ d.type }}, {{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}.get(d.provider, d.provider) }}{{ ' lewat proxy' if d.proxied }}</span></span>{% endfor %}</span></td>
+<td data-l="Route"><span>{% for r in (host_routes or {}).get(name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" style="display:block">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
+<td data-l="Diperbarui" class="mute">{{ m.waktu(rs|map(attribute='updated_at')|max) }}</td></tr>
+{% endfor %}
 </tbody></table></div><div class="empty" id="none-dns" hidden><h3>Tidak ada record yang cocok</h3></div>
 {% else %}<div class="empty"><h3>Belum ada record</h3><p>{% if pihole or cf %}Record muncul setelah ada route aktif dengan DNS menyala.{% else %}Atur Pi-hole atau Cloudflare supaya record bisa dibuat.{% endif %}</p></div>{% endif %}</section>
 {% endblock %}

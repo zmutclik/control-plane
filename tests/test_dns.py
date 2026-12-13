@@ -164,8 +164,11 @@ def test_dns_page_links_hostname(client):
     report(client, token, [container("whoami", {"control-plane.host": "whoami.rs.local"}, ports=[{"private": 80}])])
     with SessionLocal() as db:
         db.add_all([DnsRecord(provider="pihole", name=n, content="10.0.0.11") for n in ("whoami.rs.local", "lama.rs.local")])
+        db.add(DnsRecord(provider="cloudflare", name="whoami.rs.local", content="203.0.113.5", proxied=True))
         db.commit()
     page = client.get("/ui/dns", auth=ADMIN).text
     assert '<a href="https://whoami.rs.local" target="_blank"' in page
     assert '<a href="/ui/routes/1" title="Edit route whoami"' in page and page.count('href="/ui/routes/') == 1
     assert "<code>lama.rs.local</code>" in page  # tanpa route aktif -> bukan link
+    assert page.count(">whoami.rs.local</a>") == 1  # dua penyedia, satu baris
+    assert "A, Pi-hole" in page and "A, Cloudflare lewat proxy" in page
