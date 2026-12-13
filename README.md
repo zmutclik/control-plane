@@ -122,13 +122,14 @@ docker compose up -d --build
 ```bash
 curl -fsSL https://control.rs.local/install.sh | sudo sh
 ```
-Skrip memasang Docker bila belum ada, meminta `CP_ENROLL_TOKEN`, lalu menjalankan Traefik dan agent dari
-`/opt/control-plane-node`. Jalankan lagi perintah yang sama untuk memperbarui agent; pengaturan lama dipertahankan.
+Skrip memasang Docker bila belum ada, meminta `CP_ENROLL_TOKEN` dan folder pemasangan (default
+`/opt/control-plane-node`), lalu menjalankan Traefik dan agent. Jalankan lagi perintah yang sama untuk memperbarui
+agent; pengaturan dan folder lama dipertahankan. Untuk memindahkan folder, isi `CP_INSTALL_DIR` dengan folder baru.
 
 Tanpa pertanyaan (mis. untuk Ansible), isi lewat env. `CP_INTERNAL_IP`, `CP_PUBLIC_IP`, dan `CP_DETECT_PUBLIC_IP`
 juga diterima:
 ```bash
-curl -fsSL https://control.rs.local/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b sh
+curl -fsSL https://control.rs.local/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b CP_INSTALL_DIR=/srv/cp-node sh
 ```
 
 Cara manual dari repo tetap bisa: `cd deploy/node`, salin `.env.example` ke `.env`, lalu `docker compose up -d --build`.

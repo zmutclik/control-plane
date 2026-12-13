@@ -2,16 +2,15 @@
 # Memasang atau memperbarui node control-plane (Traefik + agent) dengan Docker.
 #
 #   curl -fsSL __SERVER_URL__/install.sh | sudo sh
-#   curl -fsSL __SERVER_URL__/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b sh
+#   curl -fsSL __SERVER_URL__/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b CP_INSTALL_DIR=/srv/cp-node sh
 #
 # Aman dijalankan ulang: pengaturan lama dipertahankan, agent diperbarui ke versi server.
 set -eu
 umask 077
 
 SERVER_URL="${CP_SERVER_URL:-__SERVER_URL__}"
-DIR="${CP_INSTALL_DIR:-/opt/control-plane-node}"
-NODE_DIR="$DIR/deploy/node"
-ENV_FILE="$NODE_DIR/.env"
+DEFAULT_DIR=/opt/control-plane-node
+MARKER=.control-plane-node   # menandai folder yang dibuat installer ini
 TMP=""
 
 info() { printf '==> %s\n' "$*"; }
@@ -37,8 +36,32 @@ cleanup() {
   stty echo 2>/dev/null </dev/tty || true
 }
 
+has_tty() { (: </dev/tty) 2>/dev/null; }
+
+use_dir() {
+  DIR="$1"
+  while [ "${DIR%/}" != "$DIR" ]; do DIR="${DIR%/}"; done
+  case "$DIR" in /*) ;; *) die "folder harus berupa path lengkap, mis. $DEFAULT_DIR (diisi: '$1')" ;; esac
+  # Folder agent/ di dalamnya diganti setiap pembaruan, jadi jangan sampai menimpa milik orang lain
+  [ ! -e "$DIR/server/app" ] || die "$DIR berisi repo control-plane, pilih folder lain"
+  if [ -e "$DIR/agent" ] && [ ! -d "$DIR/agent/cp_agent" ]; then
+    die "$DIR/agent sudah ada dan bukan milik control-plane, pilih folder lain"
+  fi
+  NODE_DIR="$DIR/deploy/node"
+  ENV_FILE="$NODE_DIR/.env"
+}
+
+ask_dir() {
+  answer=""
+  if has_tty; then
+    printf 'Folder pemasangan [%s]: ' "$DEFAULT_DIR" >/dev/tty
+    IFS= read -r answer </dev/tty || true
+  fi
+  use_dir "${answer:-$DEFAULT_DIR}"
+}
+
 ask_token() {
-  (: </dev/tty) 2>/dev/null || die "CP_ENROLL_TOKEN belum diisi. Jalankan: curl -fsSL $SERVER_URL/install.sh | sudo CP_ENROLL_TOKEN=... sh"
+  has_tty || die "CP_ENROLL_TOKEN belum diisi. Jalankan: curl -fsSL $SERVER_URL/install.sh | sudo CP_ENROLL_TOKEN=... sh"
   printf 'CP_ENROLL_TOKEN (lihat .env server, ketikan tidak ditampilkan): ' >/dev/tty
   stty -echo </dev/tty
   IFS= read -r TOKEN </dev/tty || true
@@ -63,24 +86,36 @@ main() {
   docker info >/dev/null 2>&1 || die "Docker tidak berjalan. Coba: systemctl start docker"
   docker compose version >/dev/null 2>&1 || die "plugin 'docker compose' belum terpasang"
 
-  # Node yang dulu dipasang manual dari repo: pakai lagi .env-nya
-  mkdir -p "$NODE_DIR"
-  if [ ! -f "$ENV_FILE" ]; then
-    old="$(docker inspect cp-agent --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null || true)"
-    if [ -n "$old" ] && [ -f "$old/.env" ]; then
-      info "Memakai pengaturan lama dari $old/.env"
-      cp "$old/.env" "$ENV_FILE"
-      chmod 600 "$ENV_FILE"
-    fi
-  fi
-
   if [ -z "$(docker ps -q --filter name='^/cp-traefik$')" ] && has ss; then
     busy="$(ss -ltnH '( sport = :80 or sport = :443 )')"
     [ -z "$busy" ] || die "port 80 atau 443 sudah dipakai program lain:
 $busy"
   fi
 
-  TOKEN="${CP_ENROLL_TOKEN:-$(get_env CP_ENROLL_TOKEN)}"
+  # Pemasangan yang sudah ada: folder compose-nya tercatat di label container
+  old="$(docker inspect cp-agent --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null || true)"
+  old_dir="${old%/deploy/node}"
+  TOKEN="${CP_ENROLL_TOKEN:-}"
+  if [ -n "${CP_INSTALL_DIR:-}" ]; then
+    use_dir "$CP_INSTALL_DIR"
+  elif [ -n "$old" ] && [ -f "$old_dir/$MARKER" ]; then
+    use_dir "$old_dir"
+  elif [ -n "$old" ] || [ -f "$DEFAULT_DIR/deploy/node/.env" ]; then
+    use_dir "$DEFAULT_DIR"
+  else
+    [ -n "$TOKEN" ] || ask_token
+    ask_dir
+  fi
+
+  # Pindah folder, atau dulu dipasang manual dari repo: pakai lagi .env-nya
+  (umask 022; mkdir -p "$NODE_DIR")
+  if [ ! -f "$ENV_FILE" ] && [ -n "$old" ] && [ -f "$old/.env" ]; then
+    info "Memakai pengaturan lama dari $old/.env"
+    cp "$old/.env" "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+  fi
+
+  [ -n "$TOKEN" ] || TOKEN="$(get_env CP_ENROLL_TOKEN)"
   [ -n "$TOKEN" ] || ask_token
   [ -n "$TOKEN" ] || die "CP_ENROLL_TOKEN kosong"
 
@@ -99,6 +134,7 @@ $busy"
   rm -rf "$DIR/agent"
   cp -R "$TMP/node/agent" "$DIR/agent"
   cp "$TMP/node/deploy/node/docker-compose.yml" "$NODE_DIR/docker-compose.yml"
+  : > "$DIR/$MARKER"
 
   set_env CP_SERVER_URL "$SERVER_URL"
   set_env CP_ENROLL_TOKEN "$TOKEN"
@@ -109,7 +145,10 @@ $busy"
 
   info "Menjalankan Traefik dan agent"
   # stdin ditutup: saat dipakai lewat pipa, stdin berisi sisa skrip ini
-  (cd "$NODE_DIR" && docker compose up -d --build </dev/null) || die "docker compose gagal"
+  # Folder berubah: buat ulang container supaya label foldernya ikut berubah
+  recreate=""
+  [ -z "$old" ] || [ "$old" = "$NODE_DIR" ] || recreate=--force-recreate
+  (cd "$NODE_DIR" && docker compose up -d --build $recreate </dev/null) || die "docker compose gagal"
 
   info "Menunggu agent mendaftar"
   i=0
@@ -124,7 +163,10 @@ $busy"
 
   name="$(get_env CP_NODE_NAME)"
   info "Selesai. Node '${name:-$(hostname)}' terdaftar di $SERVER_URL"
-  info "Pengaturan: $ENV_FILE   Log: docker logs cp-agent"
+  info "Folder: $NODE_DIR (docker-compose.yml dan .env)   Log: docker logs cp-agent"
+  if [ -n "$old" ] && [ "$old_dir" != "$DIR" ] && { [ -f "$old_dir/$MARKER" ] || [ "$old_dir" = "$DEFAULT_DIR" ]; }; then
+    info "Folder lama $old_dir tidak dipakai lagi dan boleh dihapus"
+  fi
 }
 
 # Dipanggil di baris terakhir supaya unduhan yang terputus tidak menjalankan skrip setengah jadi
