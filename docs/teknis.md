@@ -195,11 +195,11 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | Variabel | Default | Keterangan |
 |---|---|---|
 | `CP_DATABASE_URL` | `sqlite:///./data/control-plane.db` | PostgreSQL: `postgresql+psycopg://user:pass@host/db` |
-| `CP_ADMIN_PASSWORD` | wajib diisi | Password akun `admin` (UI & Admin API). Server menolak start dengan nilai bawaan atau contoh |
+| `CP_ADMIN_PASSWORD` | wajib diisi | Password akun `admin` (UI & Admin API). Server menolak start bila kosong atau memakai nilai bawaan/contoh |
 | `CP_OPERATOR_PASSWORD` | kosong | Password akun `operator`. Kosong = akun dimatikan |
-| `CP_ENROLL_TOKEN` | wajib diisi | Token pendaftaran semua agent. Server menolak start dengan nilai bawaan atau contoh |
+| `CP_ENROLL_TOKEN` | wajib diisi | Token pendaftaran semua agent. Server menolak start bila kosong atau memakai nilai bawaan/contoh |
 | `CP_AUTO_APPROVE` | `true` | `false` = node baru *pending* sampai di-approve. Juga berlaku selama ada node yang dinonaktifkan |
-| `CP_SECRET_KEY` | kosong | Mengenkripsi private key sertifikat di database. Server menolak start bila nilainya berubah |
+| `CP_SECRET_KEY` | wajib diisi | Mengenkripsi private key sertifikat di database. Server menolak start bila kosong atau nilainya berubah |
 | `CP_DEFAULT_ENTRYPOINTS` | `websecure` | Entrypoint default route |
 | `CP_DEFAULT_CERT_RESOLVER` | kosong | Hanya bila Traefik Anda punya resolver sendiri. Sertifikat Let's Encrypt dari menu Sertifikat tidak memerlukannya |
 | `CP_DNS_SYNC_INTERVAL` | `60` | Detik (sync juga langsung jalan saat config berubah) |

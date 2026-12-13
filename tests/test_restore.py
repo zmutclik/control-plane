@@ -5,15 +5,19 @@ import pytest
 from conftest import ADMIN, container, get_config, register, report
 
 from app import backup
+from app.certs import decrypt_key
 from app.config import get_settings
 from app.db import SessionLocal, engine
-from app.models import AcmeOrder, AuditLog, Node
+from app.models import AcmeOrder, AppSetting, AuditLog, Node
 
 
 @pytest.fixture(autouse=True)
 def folder(client, monkeypatch, tmp_path):
-    # setelah client login: kunci sesi yang sudah tersimpan tanpa enkripsi tetap terbaca
-    monkeypatch.setattr(get_settings(), "secret_key", "kunci")
+    # Seperti server lama yang dulu jalan tanpa CP_SECRET_KEY: kunci sesi tersimpan tanpa enkripsi dan tetap terbaca
+    with SessionLocal() as s:
+        row = s.get(AppSetting, "session_key")
+        row.value = decrypt_key(row.value)
+        s.commit()
     monkeypatch.setattr(backup, "_data_folder", lambda: tmp_path)
     return tmp_path
 

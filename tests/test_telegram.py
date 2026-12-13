@@ -97,6 +97,7 @@ def test_backup_is_encrypted_and_restorable(client, db, bot, tg, secret, tmp_pat
 
 
 def test_backup_needs_same_key(client, monkeypatch, bot, tg):
+    monkeypatch.setattr(get_settings(), "secret_key", "")
     say(bot, "/backup")
     assert tg.count("sendDocument") == 0 and "CP_SECRET_KEY belum diisi" in tg.texts()[0]
     monkeypatch.setattr(get_settings(), "secret_key", "a")

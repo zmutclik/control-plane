@@ -12,6 +12,7 @@ services:
       CP_ADMIN_PASSWORD: admin123
       CP_OPERATOR_PASSWORD: operator123
       CP_ENROLL_TOKEN: lab-enroll-token
+      CP_SECRET_KEY: lab-secret-key
       CP_DNS_SYNC_INTERVAL: "20"
       CP_PIHOLE_URL: http://pihole
       CP_PIHOLE_PASSWORD: pihole123
