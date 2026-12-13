@@ -1,0 +1,295 @@
+# Catatan teknis control-plane
+
+Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ada di [README](../README.md).
+
+```
+                ┌─────────────── VM A: control-plane server ───────────────┐
+                │  Web UI + Admin API (/docs)      PostgreSQL / SQLite     │
+                │  Agent API (register/report/config/wait)                 │
+                │  DNS sync worker ──► Cloudflare API  (record publik)     │
+                │                  └─► Pi-hole v6 API  (record internal)   │
+                └───────────▲───────────────────────────┬──────────────────┘
+       lapor host+container │                           │ config Traefik (long-poll, ~1 detik)
+                ┌───────────┴───────────┐   ┌───────────▼───────────┐
+                │ VM B: cp-agent        │   │ VM C: cp-agent        │  ...
+                │       Traefik (file)  │   │       Traefik (file)  │
+                │       container app   │   │       container app   │
+                └───────────────────────┘   └───────────────────────┘
+```
+
+## Cara kerja
+
+1. **Agent mendaftar sendiri.** Agent di tiap VM memakai satu `CP_ENROLL_TOKEN` yang sama,
+   lalu mendapat token node unik. Tidak perlu mendaftarkan VM secara manual. Nama yang sudah dipakai baru bisa
+   dipakai agent lain setelah disetujui admin; node lama tetap jalan sampai saat itu.
+2. **Semua container dilaporkan otomatis**: info host (OS, kernel, CPU, RAM, versi docker) dan
+   setiap container (image, state, label, port, network). Laporan dikirim tiap `CP_INTERVAL`
+   detik dan seketika saat ada event docker (start, stop, destroy).
+3. **Route dibuat dari label.** Label Traefik standar atau label ringkas `control-plane.host`.
+   Container tanpa label tetap terlihat di UI dan bisa di-*expose* dengan satu klik.
+4. **Edit di server, sync ke agent.** Route bisa diedit di server. Route yang berasal dari label
+   ditandai *diedit di server* dan tidak ditimpa label lagi (bisa di-reset ke nilai label).
+   Agent menerima perubahan lewat long-poll dalam ±1 detik, lalu menulis file dynamic config
+   Traefik secara atomik.
+5. **Server langsung sync DNS.** Setiap hostname route dibuatkan record:
+   - **Pi-hole** (`dns_internal`, default aktif): menuju IP internal VM
+   - **Cloudflare**, dipilih per route (default tidak dibuat):
+     - **Private** (`dns_private`): menuju IP internal VM, tanpa proxy. Traefik hanya menerima pengunjung dari
+       `CP_PRIVATE_RANGES` (LAN + Tailscale), kecuali `private_restrict` dimatikan
+     - **Publik** (`dns_public`): menuju IP publik VM, bisa *proxied*
+6. **Tetap jalan saat server mati.** Traefik memakai file config terakhir yang sudah ditulis agent.
+
+### Keamanan DNS (pola external-dns)
+
+- Hanya record yang **dibuat control-plane** (tercatat di tabel `dns_records`) yang boleh diubah
+  atau dihapus. Record buatan manual **tidak pernah disentuh** (kecuali `CP_DNS_ADOPT_EXISTING=true`).
+- Satu hostname dimiliki **satu node**. Node lain yang memintanya lewat label tidak mengubah DNS sampai admin
+  menekan **Pindahkan** di halaman **DNS**. Route yang dibuat di server boleh mengambil alih bila node lama sudah
+  tidak memakai hostname itu.
+- Record yang tidak dipakai lagi dihapus setelah `CP_DNS_DELETE_DELAY` detik. Hitungannya mulai ulang saat server restart.
+- Record Cloudflare diberi comment `managed-by=control-plane`.
+- `CP_DNS_DRY_RUN=true` hanya menampilkan rencana perubahan di halaman **DNS**. Sangat disarankan
+  saat pertama kali dipasang.
+
+## Label yang didukung
+
+```yaml
+# 1) Label Traefik standar (sama persis seperti provider docker)
+labels:
+  - traefik.enable=true
+  - traefik.http.routers.simrs.rule=Host(`simrs.rs.local`)
+  - traefik.http.routers.simrs.middlewares=auth
+  - traefik.http.services.simrs.loadbalancer.server.port=8080
+  - traefik.http.middlewares.auth.basicauth.users=admin:$$apr1$$...
+
+# 2) Label ringkas control-plane
+labels:
+  - control-plane.host=antrian.rsud.go.id,antrian.rs.local
+  - control-plane.port=3000           # opsional bila container hanya punya 1 port
+
+# Pengaturan DNS per container
+  - control-plane.dns.internal=true   # Pi-hole  (default true)
+  - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas public)
+  - control-plane.private.restrict=true  # route private hanya untuk LAN/Tailscale (default true)
+  - control-plane.dns.public=true     # Cloudflare ke IP publik (default false)
+  - control-plane.dns.proxied=true    # awan oranye Cloudflare
+```
+
+Cara backend dihubungi (otomatis, berurutan):
+`network_mode: host` → IP container di network Traefik (`CP_DOCKER_NETWORK`, default `proxy`)
+→ port yang di-publish di IP host → IP container di network lain.
+
+## Sertifikat Let's Encrypt lewat Cloudflare
+
+1. Menu **Sertifikat** > **Atur Cloudflare**, isi API token (izin Zone:Read + DNS:Edit, hanya untuk domain terkait).
+2. **Minta Let's Encrypt**, isi domain (mis. `*.rsud.id, rsud.id`), lalu centang node tujuannya.
+
+Verifikasi memakai DNS-01, jadi server tidak perlu bisa diakses dari internet. Perpanjangan otomatis berjalan
+saat sisa masa berlaku tinggal sepertiga. Permintaan yang gagal dicoba lagi dengan jeda 1 sampai 24 jam.
+Token dari UI tidak mengelola record DNS kecuali pilihan itu dinyalakan di halaman Cloudflare.
+
+## Sertifikat sendiri (mis. wildcard Sectigo)
+
+Menu **Sertifikat** > **Unggah sertifikat**, lalu isi sertifikat domain, CA bundle, dan private key.
+
+- Route HTTPS memakai sertifikat yang hostname-nya cocok. `*.rs.id` mencakup `app.rs.id`, tetapi tidak
+  `rs.id` atau `a.b.rs.id`. Bila semua hostname tercakup, `certResolver` (Let's Encrypt) tidak dipakai.
+- Private key hanya dikirim ke node yang dicentang dan punya route yang cocok. Node yang agent-nya diganti
+  kehilangan izin ini sampai dicentang lagi.
+- Perpanjangan: buka sertifikatnya, ganti filenya. Traefik memuatnya tanpa restart.
+- Dashboard memberi peringatan mulai 30 hari sebelum kedaluwarsa.
+- Pakai HTTPS atau VPN antara browser, server, dan agent, karena private key melewati koneksi itu.
+
+## Coba di lab (satu mesin)
+
+```bash
+cd deploy/lab
+docker compose up -d --build
+# UI       : http://localhost:8000   (admin / admin123)
+# Pi-hole  : http://localhost:8053/admin  (pihole123)
+curl -k --resolve whoami.rs.local:8443:127.0.0.1 https://whoami.rs.local:8443
+curl -k --resolve hello.rs.local:8443:127.0.0.1  https://hello.rs.local:8443
+```
+
+## Deploy produksi
+
+**VM A (server):**
+```bash
+cd deploy/server
+cp .env.example .env      # isi password, CP_ENROLL_TOKEN, token Cloudflare, Pi-hole
+docker compose up -d --build
+```
+Database memakai SQLite di volume `cp-data` (`/srv/data/control-plane.db`).
+
+**VM B, C, dst (node):** satu perintah, tanpa menyalin repo. Perintahnya juga ada di menu **Tambah node**.
+```bash
+curl -fsSL https://control.rs.local/install.sh | sudo sh
+```
+Skrip memasang Docker bila belum ada, meminta `CP_ENROLL_TOKEN` dan folder pemasangan (default
+`/opt/control-plane-node`), lalu menjalankan Traefik dan agent. Jalankan lagi perintah yang sama untuk memperbarui
+agent; pengaturan dan folder lama dipertahankan. Untuk memindahkan folder, isi `CP_INSTALL_DIR` dengan folder baru.
+
+Tanpa pertanyaan (mis. untuk Ansible), isi lewat env. `CP_INTERNAL_IP`, `CP_PUBLIC_IP`, dan `CP_DETECT_PUBLIC_IP`
+juga diterima:
+```bash
+curl -fsSL https://control.rs.local/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b CP_INSTALL_DIR=/srv/cp-node sh
+```
+
+Cara manual dari repo tetap bisa: `cd deploy/node`, salin `.env.example` ke `.env`, lalu `docker compose up -d --build`.
+
+VM tidak menyimpan file config: route, middleware, dan sertifikat diatur di server. Port 80 dan 443 VM harus
+kosong. Aplikasi cukup diberi label atau dibuatkan route di UI, tanpa perlu ikut network khusus.
+Node muncul otomatis di dashboard server.
+
+> Taruh server di belakang HTTPS (mis. Traefik di VM A) karena token dikirim di header.
+
+## Login
+
+Ada dua akun tetap, password-nya diatur lewat env:
+
+| Akun | Hak |
+|---|---|
+| `admin` | Mengubah semuanya |
+| `operator` | Melihat semuanya, mengelola route, dan menjalankan sync DNS |
+
+UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu diganti. API menerima HTTP Basic
+(`curl -u admin:PASS`) atau sesi dari UI.
+
+Setelah 10 kali gagal, alamat itu diblokir 15 menit untuk akun tersebut. Yang sudah login tidak terganggu, dan login
+gagal tercatat di **Riwayat**. Bila server di belakang Traefik, isi `FORWARDED_ALLOW_IPS` di `.env` dengan IP Traefik
+(seperti yang terlihat di log server). Tanpa itu semua pengunjung terhitung satu alamat dan ikut terblokir bersama.
+Jangan isi `*` bila port 8000 bisa diakses langsung, karena alamat pengunjung jadi bisa dipalsukan.
+
+## Bot Telegram dan cadangan
+
+1. Buat bot lewat [@BotFather](https://t.me/BotFather), lalu isi `CP_TELEGRAM_BOT_TOKEN`.
+2. Isi `CP_TELEGRAM_CHAT_ID` dengan ID chat Anda (tanyakan ke [@userinfobot](https://t.me/userinfobot)), lalu restart
+   server. Chat lain diabaikan. Bila memakai ID grup, semua anggotanya bisa memberi perintah.
+3. Buka chat bot dan tekan **Start**, karena bot tidak bisa mengirim pesan lebih dulu.
+
+| Perintah | Isi |
+|---|---|
+| `/status` | Ringkasan server, node, DNS, dan sertifikat |
+| `/node` | Daftar node dan route yang bermasalah |
+| `/backup` | Kirim cadangan database sekarang |
+
+Bot juga mengabari sendiri bila node offline, sync DNS gagal, atau sertifikat Let's Encrypt gagal diminta atau
+diperpanjang. Pesan dikirim sekali setelah masalahnya bertahan sekitar 2 menit, lalu sekali lagi saat sudah normal.
+
+Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hanya untuk SQLite. File dienkripsi dengan
+`CP_SECRET_KEY`, jadi **simpan kunci itu di tempat lain**: tanpa kunci itu cadangan tidak bisa dibuka.
+
+Memulihkan lewat web: login sebagai admin, buka menu **Cadangan**, lalu unggah file `.db.gz.enc` asli.
+- Semua data diganti isi cadangan tanpa menghentikan server. Config Traefik dan DNS langsung mengikuti.
+- `CP_SECRET_KEY` harus sama dengan saat cadangan dibuat. Untuk server baru, isi dulu kunci lama di `.env`.
+- Data sebelumnya disimpan sebagai `sebelum-impor-*.db.gz.enc` di folder data (5 terakhir). File itu bisa diimpor lagi.
+- Saat pindah server, matikan server lama dulu supaya keduanya tidak mengelola DNS yang sama.
+
+Memulihkan manual: buka cadangannya, hentikan server, lalu ganti file database (hapus juga `*.db-wal` dan `*.db-shm` yang lama).
+```bash
+cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-0700.db.gz.enc pulih.db
+```
+
+## Konfigurasi server (env `CP_*`)
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `CP_DATABASE_URL` | `sqlite:///./data/control-plane.db` | PostgreSQL: `postgresql+psycopg://user:pass@host/db` |
+| `CP_ADMIN_PASSWORD` | wajib diisi | Password akun `admin` (UI & Admin API). Server menolak start dengan nilai bawaan atau contoh |
+| `CP_OPERATOR_PASSWORD` | kosong | Password akun `operator`. Kosong = akun dimatikan |
+| `CP_ENROLL_TOKEN` | wajib diisi | Token pendaftaran semua agent. Server menolak start dengan nilai bawaan atau contoh |
+| `CP_AUTO_APPROVE` | `true` | `false` = node baru *pending* sampai di-approve. Juga berlaku selama ada node yang dinonaktifkan |
+| `CP_SECRET_KEY` | kosong | Mengenkripsi private key sertifikat di database. Server menolak start bila nilainya berubah |
+| `CP_DEFAULT_ENTRYPOINTS` | `websecure` | Entrypoint default route |
+| `CP_DEFAULT_CERT_RESOLVER` | kosong | Hanya bila Traefik Anda punya resolver sendiri. Sertifikat Let's Encrypt dari menu Sertifikat tidak memerlukannya |
+| `CP_DNS_SYNC_INTERVAL` | `60` | Detik (sync juga langsung jalan saat config berubah) |
+| `CP_DNS_DRY_RUN` | `false` | Hanya catat rencana |
+| `CP_DNS_DELETE_STALE` | `true` | Hapus record milik control-plane yang tak dipakai |
+| `CP_DNS_DELETE_DELAY` | `600` | Detik menunggu sebelum menghapus, supaya container yang dibuat ulang tidak kehilangan DNS. `0` = langsung |
+| `CP_AUDIT_KEEP_DAYS` | `365` | Riwayat yang lebih tua dihapus. `0` = disimpan selamanya |
+| `CP_DNS_ADOPT_EXISTING` | `false` | Ambil alih record manual yang bentrok |
+| `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit |
+| `CP_ACME_DIRECTORY` | Let's Encrypt produksi | Ganti ke URL staging untuk percobaan |
+| `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
+| `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
+| `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
+| `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
+| `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
+
+## Konfigurasi agent (env `CP_*`)
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `CP_SERVER_URL` | `http://localhost:8000` | URL server |
+| `CP_ENROLL_TOKEN` | - | Wajib untuk pendaftaran pertama |
+| `CP_NODE_NAME` | hostname | Nama node |
+| `CP_INTERNAL_IP` | deteksi otomatis | IP untuk record Pi-hole |
+| `CP_PUBLIC_IP` / `CP_DETECT_PUBLIC_IP` | kosong / `false` | IP untuk record Cloudflare |
+| `CP_DOCKER_NETWORK` | `proxy` | Network yang dipakai Traefik |
+| `CP_TRAEFIK_FILE` | `/etc/traefik/dynamic/control-plane.yml` | File yang ditulis agent |
+| `CP_INTERVAL` | `15` | Detik antar laporan |
+
+## API
+
+Dokumentasi interaktif tersedia di `http://<server>:8000/docs`. Contoh:
+
+```bash
+# expose container tanpa label
+curl -u admin:PASS -X POST http://cp:8000/api/routes -H 'Content-Type: application/json' \
+  -d '{"node_id":1,"name":"simrs","hostnames":["simrs.rs.local"],"container_name":"simrs","container_port":8080}'
+
+# route ke layanan non-docker (VM lain / bare metal)
+curl -u admin:PASS -X POST http://cp:8000/api/routes -H 'Content-Type: application/json' \
+  -d '{"node_id":1,"name":"lis","hostnames":["lis.rs.local"],"target_url":"http://10.0.0.50:8080"}'
+
+# middleware global untuk semua node
+curl -u admin:PASS -X PUT http://cp:8000/api/middlewares/secure-headers -H 'Content-Type: application/json' \
+  -d '{"config":{"headers":{"stsSeconds":31536000,"frameDeny":true}}}'
+
+curl -u admin:PASS -X POST http://cp:8000/api/dns/sync     # sync DNS sekarang
+```
+
+## Development
+
+```bash
+uv venv --python 3.12 && uv pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
+```
+
+Versi dependensi dikunci di `requirements*.txt`, jangan diedit langsung. Untuk menambah paket, ubah file `.in` lalu
+jalankan `./kunci.sh`. Untuk menaikkan versi: `./kunci.sh --upgrade` (atau `-P fastapi` untuk satu paket), lalu
+jalankan test.
+
+Struktur:
+```
+server/app/
+  main.py          FastAPI app + worker DNS
+  models.py        Node, Container, Route, Middleware, DnsRecord, AuditLog
+  auth.py          login admin/operator, cookie sesi, batas percobaan
+  labels.py        parser label docker -> route
+  certs.py         validasi, pencocokan, dan enkripsi sertifikat sendiri
+  cert_ops.py      simpan/hapus sertifikat (dipakai API & UI)
+  acme_client.py   klien Let's Encrypt (DNS-01)
+  acme_worker.py   permintaan + perpanjangan otomatis
+  app_settings.py  pengaturan dari UI (token Cloudflare, terenkripsi)
+  backup.py        cadangan SQLite terenkripsi + impor
+  telegram.py      bot Telegram (status, node, peringatan, cadangan)
+  installer.py     /install.sh + paket agent untuk VM baru
+  traefik.py       builder dynamic config per node
+  inventory.py     terima laporan agent, sinkron route label
+  route_ops.py     create/edit/delete route (dipakai API & UI)
+  api/agent.py     register / report / config / wait (long-poll)
+  api/admin.py     Admin API
+  dns/             cloudflare.py, pihole.py, sync.py (rekonsiliasi)
+  web/             Web UI (Jinja2 + static/app.css, app.js; tanpa build frontend)
+agent/cp_agent/    agent (docker collector, sync loop, penulis file Traefik)
+deploy/            compose untuk lab, server, node
+tests/             pytest (unit + end-to-end agent ↔ server)
+```
+
+## Rencana berikutnya
+
+- Login OIDC (Keycloak)
+- Migrasi database dengan Alembic
+- Metrics Prometheus (status node, hasil DNS sync)
+- Dukungan TCP/UDP router dan load balancing satu route ke beberapa node
