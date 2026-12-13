@@ -9,12 +9,12 @@
 </div>
 
 {% if node.status == 'pending' %}
-<div class="note warn"><div><b>Node ini menunggu persetujuan.</b> Selama belum disetujui, agent tidak menerima route dan DNS tidak dibuat.</div>
+<div class="note warn"><div><b>Node ini menunggu persetujuan.</b> Setujui hanya bila Anda mengenali VM ini.</div>
 <form method="post" action="/ui/nodes/{{ node.id }}"><input type="hidden" name="status" value="approved"><input type="hidden" name="internal_ip_override" value="{{ node.internal_ip_override }}"><input type="hidden" name="public_ip_override" value="{{ node.public_ip_override }}"><button class="btn primary">Setujui node</button></form></div>
 {% elif node.status == 'disabled' %}
-<div class="note bad"><div><b>Node ini dinonaktifkan.</b> Server menolak agent dan mencabut DNS-nya, tetapi Traefik di VM masih memakai config terakhir. Aktifkan lagi lewat tab Pengaturan.</div></div>
+<div class="note bad"><div><b>Node ini dinonaktifkan.</b> DNS-nya dicabut, tetapi Traefik di VM masih memakai config terakhir. Aktifkan lagi di tab Pengaturan.</div></div>
 {% elif not online(node) %}
-<div class="note bad"><div><b>Agent tidak melapor.</b> Data di bawah adalah laporan terakhir. Periksa di VM dengan <code>docker logs cp-agent</code>.</div></div>
+<div class="note bad"><div><b>Agent tidak melapor.</b> Periksa di VM dengan <code>docker logs cp-agent</code>.</div></div>
 {% endif %}
 
 <div class="tabs" role="tablist" aria-label="Bagian node" hidden>
@@ -25,29 +25,27 @@
 </div>
 
 <section class="panel" id="p-route" role="tabpanel" aria-labelledby="t-route">
-<div class="panel-head"><div><h2>Route</h2><p>Hostname yang diteruskan Traefik di VM ini ke container atau alamat lain.</p></div>
+<div class="panel-head"><h2>Route</h2>
 <button type="button" class="btn" data-open="d-url">Route ke alamat lain</button></div>
 {% if node.routes %}
 <div class="scroll"><table class="cards">
-<thead><tr><th>Nama</th><th>Hostname dan tujuan</th><th>Status</th><th>Asal</th><th>DNS</th><th></th></tr></thead><tbody>
+<thead><tr><th>Nama</th><th>Hostname dan tujuan</th><th>Status</th><th>DNS</th></tr></thead><tbody>
 {% for r in node.routes %}
 <tr>
-<td><a class="name" href="/ui/routes/{{ r.id }}">{{ r.name }}</a></td>
+<td><a class="name" href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}">{{ r.name }}</a>{% if r.source == 'label' %}<span class="sub">dari label{{ ', diedit' if r.overridden }}</span>{% endif %}</td>
 <td><div class="flow"><div>{{ m.hosts(r) }}</div><div class="arrow" role="img" aria-label="menuju"></div><div>{{ m.tujuan(r) }}</div></div></td>
 <td data-l="Status">{{ m.status_route(r) }}</td>
-<td data-l="Asal"><span>{{ 'Label container' if r.source == 'label' else 'Dibuat di server' }}{% if r.overridden %}<span class="sub">sudah diedit di server</span>{% endif %}</span></td>
 <td data-l="DNS"><span>{% if r.dns_internal %}<span class="tag">Pi-hole</span> {% endif %}{% if r.cf_target != 'none' %}<span class="tag">Cloudflare {{ {'private': 'private', 'public': 'publik'}[r.cf_target] }}</span>{% endif %}{% if not r.dns_internal and r.cf_target == 'none' %}<span class="mute">-</span>{% endif %}</span></td>
-<td class="end"><a class="btn small" href="/ui/routes/{{ r.id }}" aria-label="Edit route {{ r.name }}">Edit</a></td>
 </tr>
 {% endfor %}
 </tbody></table></div>
 {% else %}
-<div class="empty"><h3>Belum ada route</h3><p>Buka tab Container, lalu pilih "Buat route" pada aplikasi yang ingin diberi hostname.</p><a class="btn primary" href="#container">Pilih container</a></div>
+<div class="empty"><h3>Belum ada route</h3><p>Pilih container yang ingin diberi hostname.</p><a class="btn primary" href="#container">Pilih container</a></div>
 {% endif %}
 </section>
 
 <section class="panel" id="p-container" role="tabpanel" aria-labelledby="t-container">
-<div class="panel-head"><div><h2>Container</h2><p>Dilaporkan otomatis oleh agent.</p></div>
+<div class="panel-head"><h2>Container</h2>
 <div class="filter" data-filter="#tbl-container" data-none="#none-container"><input type="search" placeholder="Cari nama, image, port" aria-label="Cari container">
 <select aria-label="Saring container"><option value="">Semua</option><option value="running">Sedang jalan</option><option value="stopped">Tidak jalan</option><option value="noroute">Belum punya route</option></select></div></div>
 <div class="scroll"><table class="cards" id="tbl-container">
@@ -64,34 +62,32 @@
 </tr>
 {% endfor %}
 </tbody></table></div>
-<div class="empty" id="none-container" {{ 'hidden' if node.containers }}><h3>Tidak ada container yang cocok</h3><p>Ubah kata kunci atau pilih "Semua".</p></div>
+<div class="empty" id="none-container" {{ 'hidden' if node.containers }}><h3>Tidak ada container yang cocok</h3></div>
 </section>
 
 <section class="panel" id="p-config" role="tabpanel" aria-labelledby="t-config">
-<div class="panel-head"><div><h2>Config Traefik</h2><p>Dibuat otomatis dari route dan ditulis agent di VM. Hanya untuk dilihat.</p></div>
+<div class="panel-head"><div><h2>Config Traefik</h2><p>Dibuat otomatis dari route, hanya untuk dilihat.</p></div>
 {% if node.config_hash and node.status == 'approved' %}{% if node.config_hash == node.config_applied_hash %}<span class="st ok">Sudah diterapkan agent</span>{% else %}<span class="st warn">Menunggu agent</span>{% endif %}{% endif %}</div>
 <div class="panel-body">{% if cfg.strip() == '{}' %}<p class="mute">Config masih kosong karena belum ada route yang bisa dijalankan.</p>{% else %}<div class="copy"><pre tabindex="0">{{ cfg }}</pre><button type="button" class="btn small" data-copy>Salin</button></div>{% endif %}</div>
 </section>
 
 <div id="p-setelan" role="tabpanel" aria-labelledby="t-setelan" class="stack">
 <section class="panel">
-<div class="panel-head"><h2>Pengaturan node</h2></div>
 <div class="panel-body"><form method="post" action="/ui/nodes/{{ node.id }}" class="fields">
 <div class="field"><label for="status">Izin node</label><select id="status" name="status">{% for v, t in [('approved','Disetujui: menerima route dan DNS'),('pending','Menunggu persetujuan'),('disabled','Dinonaktifkan: agent ditolak')] %}<option value="{{ v }}" {{ 'selected' if node.status == v }}>{{ t }}</option>{% endfor %}</select></div>
 <div class="field"><label for="ipi">IP internal</label>{% if node.host_ips %}<select id="ipi" name="internal_ip_override" aria-describedby="ipi-h">
 <option value="">Otomatis ({{ node.internal_ip or 'belum terdeteksi' }})</option>
 {% for i in node.host_ips %}<option value="{{ i.ip }}" {{ 'selected' if i.ip == node.internal_ip_override }}>{{ i.ip }}{% if i.iface %} ({{ i.iface }}){% endif %}</option>
 {% endfor %}{% if node.internal_ip_override and node.internal_ip_override not in node.host_ips|map(attribute='ip')|list %}<option value="{{ node.internal_ip_override }}" selected>{{ node.internal_ip_override }} (tidak ada di VM ini)</option>{% endif %}
-</select><p class="hint" id="ipi-h">Tujuan record Pi-hole dan record Cloudflare private. Daftar ini berisi IP yang dilaporkan agent.</p>{% else %}<input type="text" id="ipi" name="internal_ip_override" value="{{ node.internal_ip_override }}" placeholder="{{ node.internal_ip or 'belum terdeteksi' }}" aria-describedby="ipi-h"><p class="hint" id="ipi-h">Tujuan record Pi-hole dan record Cloudflare private. Kosongkan untuk memakai IP yang dideteksi agent. Perbarui agent di VM agar IP bisa dipilih dari daftar.</p>{% endif %}</div>
-<div class="field"><label for="ipp">IP publik</label><input type="text" id="ipp" name="public_ip_override" value="{{ node.public_ip_override }}" placeholder="{{ node.public_ip or 'belum terdeteksi' }}" aria-describedby="ipp-h"><p class="hint" id="ipp-h">Tujuan record Cloudflare untuk route Publik. Isi IP router yang meneruskan port 443 ke VM ini.</p></div>
-<div><button class="btn primary">Simpan pengaturan</button></div>
+</select><p class="hint" id="ipi-h">Dipakai Pi-hole dan Cloudflare private.</p>{% else %}<input type="text" id="ipi" name="internal_ip_override" value="{{ node.internal_ip_override }}" placeholder="{{ node.internal_ip or 'belum terdeteksi' }}" aria-describedby="ipi-h"><p class="hint" id="ipi-h">Dipakai Pi-hole dan Cloudflare private. Kosongkan untuk otomatis.</p>{% endif %}</div>
+<div class="field"><label for="ipp">IP publik</label><input type="text" id="ipp" name="public_ip_override" value="{{ node.public_ip_override }}" placeholder="{{ node.public_ip or 'belum terdeteksi' }}" aria-describedby="ipp-h"><p class="hint" id="ipp-h">Dipakai Cloudflare publik. Isi IP router yang meneruskan port 443 ke VM ini.</p></div>
+<div class="actions"><button class="btn primary">Simpan</button><button class="btn danger" form="hapus">Hapus node</button></div>
 </form></div></section>
-<section class="panel"><div class="panel-head"><h2>Informasi VM</h2></div><div class="panel-body"><dl class="facts">
+<details class="panel"><summary>Informasi VM</summary><div class="panel-body"><dl class="facts">
 <div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
 {% for k, t in [('hostname','Hostname'),('os','Sistem operasi'),('kernel','Kernel'),('arch','Arsitektur'),('cpus','CPU'),('mem_gb','RAM (GB)'),('docker','Docker')] if node.host_info.get(k) %}<div><dt>{{ t }}</dt><dd>{{ node.host_info[k] }}</dd></div>{% endfor %}
-</dl></div></section>
-<section class="panel"><div class="panel-head"><div><h2>Hapus node</h2><p>Menghapus node beserta semua route-nya dari server. Hentikan agent di VM dulu, karena agent yang masih jalan akan mendaftar lagi.</p></div>
-<form method="post" action="/ui/nodes/{{ node.id }}/delete" data-confirm="Hapus node {{ node.name }}?" data-detail="{{ node.routes|length }} route ikut terhapus dan tidak bisa dikembalikan." data-action="Hapus node"><button class="btn danger">Hapus node</button></form></div></section>
+</dl></div></details>
+<form id="hapus" method="post" action="/ui/nodes/{{ node.id }}/delete" data-confirm="Hapus node {{ node.name }}?" data-detail="{{ node.routes|length }} route ikut terhapus. Hentikan agent di VM dulu, karena agent yang masih jalan akan mendaftar lagi." data-action="Hapus node"></form>
 </div>
 
 {% set host_pattern = '\\s*[A-Za-z0-9._\\-]+(\\s*,\\s*[A-Za-z0-9._\\-]+)*\\s*' %}
@@ -99,7 +95,7 @@
 <header><h2 id="d-expose-h">Buat route</h2><p>Untuk container <b data-cname></b></p></header>
 <input type="hidden" name="container_name">
 <div class="fields">
-<div class="field"><label for="e-host">Hostname</label><input type="text" id="e-host" name="hostnames" required autofocus autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="app.rs.local" aria-describedby="e-host-h"><p class="hint" id="e-host-h">Alamat yang diketik pengguna. Pisahkan dengan koma bila lebih dari satu.</p></div>
+<div class="field"><label for="e-host">Hostname</label><input type="text" id="e-host" name="hostnames" required autofocus autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="app.rs.local" aria-describedby="e-host-h"><p class="hint" id="e-host-h">Pisahkan dengan koma bila lebih dari satu.</p></div>
 <div class="field"><label for="e-port">Port di dalam container</label><input type="text" id="e-port" name="port" inputmode="numeric" pattern="[0-9]{1,5}" required title="Angka port, misalnya 8080" aria-describedby="e-port-h"><p class="hint" id="e-port-h" data-porthint></p></div>
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
@@ -107,7 +103,7 @@
 <dialog id="d-url" aria-labelledby="d-url-h"><form method="post" action="/ui/nodes/{{ node.id }}/routes" data-op>
 <header><h2 id="d-url-h">Route ke alamat lain</h2><p>Untuk layanan di luar Docker, misalnya aplikasi di server lain.</p></header>
 <div class="fields">
-<div class="field"><label for="u-name">Nama route</label><input type="text" id="u-name" name="name" required autofocus autocomplete="off" pattern="[A-Za-z0-9_\-]+" title="Huruf, angka, strip, atau garis bawah" placeholder="lis"><p class="hint">Huruf, angka, strip, atau garis bawah.</p></div>
+<div class="field"><label for="u-name">Nama route</label><input type="text" id="u-name" name="name" required autofocus autocomplete="off" pattern="[A-Za-z0-9_\-]+" title="Huruf, angka, strip, atau garis bawah" placeholder="lis"></div>
 <div class="field"><label for="u-host">Hostname</label><input type="text" id="u-host" name="hostnames" required autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="lis.rs.local"><p class="hint">Pisahkan dengan koma bila lebih dari satu.</p></div>
 <div class="field"><label for="u-url">Alamat tujuan</label><input type="text" id="u-url" name="target_url" required autocomplete="off" pattern="\s*https?://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"><p class="hint">Harus bisa dijangkau dari VM {{ node.name }}.</p></div>
 {{ m.pilih_cf(node, cf_dns) }}</div>

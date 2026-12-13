@@ -33,7 +33,7 @@
         if (n !== undefined) { e.preventDefault(); pick(tabs[(n + tabs.length) % tabs.length]); }
       };
     });
-    addEventListener("hashchange", fromHash);
+    addEventListener("hashchange", () => { $$("dialog[open]").forEach(d => d.close()); fromHash(); });
     list.hidden = false; fromHash();
   });
 
@@ -111,6 +111,17 @@
     });
   };
   if (kind.length) { kind.forEach(k => k.onchange = sync); sync(); }
+
+  // Rule yang isinya hanya Host(`a`) || Host(`b`) diedit sebagai daftar hostname biasa. Rule lain tetap apa adanya
+  const rule = $("#rule"), hosts = $("#hosts");
+  if (rule && hosts) {
+    const one = "Host\\(`[A-Za-z0-9._-]+`\\)";
+    const simple = open => { $("[data-hosts]").hidden = hosts.disabled = !open; hosts.required = open; $("[data-rule]").hidden = open; };
+    hosts.value = [...rule.value.matchAll(/`([^`]+)`/g)].map(x => x[1]).join(", ");
+    hosts.oninput = () => rule.value = hosts.value.split(",").map(h => h.trim()).filter(Boolean).map(h => `Host(\`${h}\`)`).join(" || ") || rule.value;
+    $("[data-userule]").onclick = () => { simple(false); rule.focus(); };
+    simple(new RegExp(`^\\s*${one}(\\s*\\|\\|\\s*${one})*\\s*$`).test(rule.value));
+  }
 
   // Opsi yang hanya berlaku untuk Cloudflare private atau publik. Cukup disembunyikan, nilainya tetap terkirim
   const cf = $$("[name=cf_target]").filter(i => i.form.querySelector("[data-cf]"));

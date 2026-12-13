@@ -18,9 +18,7 @@
     <a href="/ui/dns" {{ 'aria-current=page' if path == '/ui/dns' }}>DNS</a>
     <a href="/ui/certificates" {{ 'aria-current=page' if path.startswith('/ui/certificates') }}>Sertifikat</a>
     <a href="/ui/audit" {{ 'aria-current=page' if path == '/ui/audit' }}>Riwayat</a>
-    <a href="/docs">API</a>
   </nav>
-  <a class="btn small" href="/ui/add-node">Tambah node</a>
   <form method="post" action="/logout" class="me" data-op><span>{{ user.username }}</span><button class="btn small">Keluar</button></form>{% endif %}
 </div></header>
 <main id="isi">
