@@ -1,13 +1,13 @@
 # Lab satu mesin: server + 1 node (Traefik + agent) + 2 aplikasi contoh + Pi-hole v6.
 #   docker compose up -d --build
-#   UI     : http://localhost:8000      (admin / admin123)
+#   UI     : http://localhost:8040      (admin / admin123)
 #   Pi-hole: http://localhost:8053/admin (password: pihole123)
 #   Uji    : curl -k --resolve whoami.rs.local:8443:127.0.0.1 https://whoami.rs.local:8443
 services:
   control-plane:
     build: {context: ../.., dockerfile: server/Dockerfile}
     container_name: lab-control-plane
-    ports: ["8000:8000"]
+    ports: ["8040:8040"]
     environment:
       CP_ADMIN_PASSWORD: admin123
       CP_OPERATOR_PASSWORD: operator123
@@ -46,7 +46,7 @@ services:
     container_name: lab-cp-agent
     network_mode: host
     environment:
-      CP_SERVER_URL: http://127.0.0.1:8000
+      CP_SERVER_URL: http://127.0.0.1:8040
       CP_ENROLL_TOKEN: lab-enroll-token
       CP_NODE_NAME: vm-lab
       CP_DOCKER_NETWORK: proxy

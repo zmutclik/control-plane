@@ -51,7 +51,7 @@ Jalankan:
 docker compose up -d --build
 ```
 
-Buka `http://<alamat-server>:8000`, lalu login sebagai `admin`.
+Buka `http://<alamat-server>:8040`, lalu login sebagai `admin`.
 
 ## Menambah VM
 
@@ -123,7 +123,7 @@ isi dulu `CP_SECRET_KEY` dengan kunci yang lama. Matikan server lama sebelum pin
 ## Sebelum dipakai sungguhan
 
 - [ ] `CP_SECRET_KEY` sudah diisi dan salinannya disimpan di tempat lain
-- [ ] Server dibuka lewat HTTPS, dan port 8000 tidak bisa diakses langsung
+- [ ] Server dibuka lewat HTTPS, dan port 8040 tidak bisa diakses langsung
       ([pengaturannya](docs/teknis.md#login))
 - [ ] `CP_AUTO_APPROVE=false`, supaya VM baru harus disetujui admin dulu
 - [ ] `CP_BACKUP_INTERVAL_DAYS=1`, supaya cadangan dikirim tiap hari, bukan tiap minggu
