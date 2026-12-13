@@ -8,5 +8,5 @@ python-multipart>=0.0.9
 pyyaml>=6.0
 cryptography>=43
 acme>=4
-# untuk PostgreSQL di produksi:
+# opsional, bila CP_DATABASE_URL memakai PostgreSQL:
 psycopg[binary]>=3.2

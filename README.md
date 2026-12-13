@@ -121,6 +121,7 @@ cd deploy/server
 cp .env.example .env      # isi password, CP_ENROLL_TOKEN, token Cloudflare, Pi-hole
 docker compose up -d --build
 ```
+Database memakai SQLite di volume `cp-data` (`/srv/data/control-plane.db`).
 
 **VM B, C, dst (node):** satu perintah, tanpa menyalin repo. Perintahnya juga ada di menu **Tambah node**.
 ```bash
