@@ -156,6 +156,27 @@ Ada dua akun tetap, password-nya diatur lewat env:
 UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu diganti. API menerima HTTP Basic
 (`curl -u admin:PASS`) atau sesi dari UI.
 
+## Bot Telegram dan cadangan
+
+1. Buat bot lewat [@BotFather](https://t.me/BotFather), lalu isi `CP_TELEGRAM_BOT_TOKEN`.
+2. Isi `CP_TELEGRAM_CHAT_ID` dengan ID chat Anda (tanyakan ke [@userinfobot](https://t.me/userinfobot)), lalu restart
+   server. Chat lain diabaikan. Bila memakai ID grup, semua anggotanya bisa memberi perintah.
+3. Buka chat bot dan tekan **Start**, karena bot tidak bisa mengirim pesan lebih dulu.
+
+| Perintah | Isi |
+|---|---|
+| `/status` | Ringkasan server, node, DNS, dan sertifikat |
+| `/node` | Daftar node dan route yang bermasalah |
+| `/backup` | Kirim cadangan database sekarang |
+
+Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hanya untuk SQLite. File dienkripsi dengan
+`CP_SECRET_KEY`, jadi **simpan kunci itu di tempat lain**: tanpa kunci itu cadangan tidak bisa dibuka.
+
+Memulihkan: buka cadangannya, hentikan server, lalu ganti file database (hapus juga `*.db-wal` dan `*.db-shm` yang lama).
+```bash
+cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-0700.db.gz.enc pulih.db
+```
+
 ## Konfigurasi server (env `CP_*`)
 
 | Variabel | Default | Keterangan |
@@ -177,6 +198,8 @@ UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu 
 | `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
 | `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
+| `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
+| `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
 
 ## Konfigurasi agent (env `CP_*`)
 
@@ -230,6 +253,8 @@ server/app/
   acme_client.py   klien Let's Encrypt (DNS-01)
   acme_worker.py   permintaan + perpanjangan otomatis
   app_settings.py  pengaturan dari UI (token Cloudflare, terenkripsi)
+  backup.py        cadangan SQLite terenkripsi
+  telegram.py      bot Telegram (status, node, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru
   traefik.py       builder dynamic config per node
   inventory.py     terima laporan agent, sinkron route label
