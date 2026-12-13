@@ -27,6 +27,9 @@ class Node(Base):
     name: Mapped[str] = mapped_column(String(255), unique=True)
     token_hash: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), default="approved")  # approved | pending | disabled
+    # Agent lain mendaftar dengan nama node ini. Node lama tetap jalan sampai admin menyetujui penggantinya.
+    claim_token_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    claim_from: Mapped[str] = mapped_column(String(64), default="", server_default="")  # alamat pengirimnya
     internal_ip: Mapped[str] = mapped_column(String(64), default="")
     public_ip: Mapped[str] = mapped_column(String(64), default="")
     # IP override dari admin (kosong = pakai hasil deteksi agent)
@@ -48,6 +51,11 @@ class Node(Base):
     routes: Mapped[list["Route"]] = relationship(
         back_populates="node", cascade="all, delete-orphan", order_by="Route.name"
     )
+
+    @property
+    def claim(self) -> str:
+        """Penanda permintaan ganti agent, supaya admin hanya menyetujui permintaan yang ia lihat."""
+        return self.claim_token_hash[:16]
 
     @property
     def effective_internal_ip(self) -> str:
@@ -232,6 +240,16 @@ class DnsRecord(Base):
     proxied: Mapped[bool] = mapped_column(Boolean, default=False)
     external_id: Mapped[str] = mapped_column(String(128), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class HostnameOwner(Base):
+    """Node yang berhak atas DNS sebuah hostname. Node lain tidak bisa merebutnya lewat label container."""
+
+    __tablename__ = "hostname_owners"
+
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)  # cloudflare | pihole
+    name: Mapped[str] = mapped_column(String(255), primary_key=True)
+    node_id: Mapped[int] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"))
 
 
 class AuditLog(Base):

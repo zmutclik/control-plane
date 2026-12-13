@@ -5,7 +5,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from conftest import ADMIN, container, get_config, register, report
+from conftest import ADMIN, approve_claim, container, get_config, register, report
 from test_certs import APP, issue, key_pem, pem
 
 from app import acme_worker, app_settings
@@ -125,6 +125,7 @@ def test_reregistered_node_not_in_pending_order(client, db):
     report(client, register(client, "vm-a"), [container("app", APP)])
     request_cert(client)
     intruder = register(client, "vm-a")
+    approve_claim(client)
     acme_worker.process(SessionLocal, 1, ca())
     assert "tls" not in get_config(client, intruder)["config"]
 

@@ -1,7 +1,9 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .validate import has_template, is_hostname, is_ip
 
 
 # ---------------- agent ----------------
@@ -40,6 +42,12 @@ class ReportIn(BaseModel):
     host: dict[str, Any] = {}
     containers: list[ContainerIn] = []
 
+    @field_validator("internal_ip", "public_ip")
+    @classmethod
+    def _ip_or_empty(cls, v: str) -> str:
+        """IP yang salah diabaikan (server memakai yang terakhir), supaya sisa laporannya tetap diterima."""
+        return v.strip() if is_ip(v.strip()) else ""
+
 
 class ReportOut(BaseModel):
     status: str
@@ -68,12 +76,27 @@ class NodeOut(BaseModel):
     config_hash: str
     config_applied_hash: str
     last_seen: datetime | None
+    claim: str = Field(description="Terisi bila ada agent lain yang meminta memakai nama node ini")
+    claim_from: str
 
 
 class NodePatch(BaseModel):
     status: str | None = Field(None, pattern="^(approved|pending|disabled)$")
     internal_ip_override: str | None = None
     public_ip_override: str | None = None
+
+    @field_validator("internal_ip_override", "public_ip_override")
+    @classmethod
+    def _valid_ip(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not is_ip(v):
+            raise ValueError(f"'{v}' bukan alamat IP yang benar")
+        return v
+
+
+class ClaimIn(BaseModel):
+    claim: str = Field(description="Nilai 'claim' dari data node")
+    approve: bool
 
 
 class ContainerOut(BaseModel):
@@ -109,6 +132,20 @@ class RouteBase(BaseModel):
     private_restrict: bool | None = Field(None, description="Route dns_private hanya menerima IP di CP_PRIVATE_RANGES")
     dns_proxied: bool | None = None
     enabled: bool | None = None
+
+    @field_validator("hostnames")
+    @classmethod
+    def _valid_hostnames(cls, v: list[str] | None) -> list[str] | None:
+        hosts = [h.strip().lower() for h in v or [] if h.strip()]
+        if bad := next((h for h in hosts if not is_hostname(h)), None):
+            raise ValueError(f"'{bad}' bukan hostname yang benar")
+        return hosts or None
+
+    @model_validator(mode="after")
+    def _no_template(self):
+        if has_template(self.model_dump()):
+            raise ValueError("isian tidak boleh memuat '{{'")
+        return self
 
     @model_validator(mode="after")
     def _one_cloudflare_target(self):
@@ -165,6 +202,13 @@ class RouteOut(BaseModel):
 class MiddlewareIn(BaseModel):
     config: dict[str, Any]
 
+    @field_validator("config")
+    @classmethod
+    def _no_template(cls, v: dict[str, Any]) -> dict[str, Any]:
+        if has_template(v):
+            raise ValueError("config tidak boleh memuat '{{'")
+        return v
+
 
 class MiddlewareOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -204,6 +248,22 @@ class DnsRecordOut(BaseModel):
     content: str
     proxied: bool
     updated_at: datetime
+
+
+class HostnameConflictOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    provider: str
+    name: str
+    node_id: int
+    node_name: str
+    owner_name: str
+
+
+class HostnameMoveIn(BaseModel):
+    provider: str
+    name: str
+    node_id: int
 
 
 class SyncOut(BaseModel):

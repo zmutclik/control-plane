@@ -85,9 +85,12 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     with sqlite3.connect(path) as c:
         c.execute("CREATE TABLE routes (id INTEGER PRIMARY KEY, dns_public BOOLEAN NOT NULL)")
         c.execute("INSERT INTO routes VALUES (1, 1)")
+        c.execute("CREATE TABLE nodes (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL)")
+        c.execute("INSERT INTO nodes VALUES (1, 'vm-a')")
     engine = create_engine(f"sqlite:///{path}")
     monkeypatch.setattr(app_db, "engine", engine)
     app_db.init_db()
     app_db.init_db()  # aman dijalankan berulang
     with engine.connect() as c:
         assert c.execute(text("SELECT dns_public, dns_private, private_restrict FROM routes")).one() == (1, 0, 1)
+        assert c.execute(text("SELECT name, claim_token_hash, claim_from FROM nodes")).one() == ("vm-a", "", "")

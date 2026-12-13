@@ -7,6 +7,7 @@
 Aturan aman:
   * Record buatan manual (tidak ada di tabel) TIDAK pernah diubah/dihapus,
     kecuali CP_DNS_ADOPT_EXISTING=true.
+  * Satu hostname dimiliki satu node (tabel hostname_owners). Node lain tidak bisa merebutnya lewat label.
   * Record milik control-plane yang tidak dipakai lagi dihapus bila CP_DNS_DELETE_STALE=true.
   * CP_DNS_DRY_RUN=true -> hanya mencatat rencana.
 """
@@ -15,18 +16,22 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
+from ..labels import hosts_from_rule
+from ..models import DnsRecord, HostnameOwner, Node, Route
+from ..validate import is_hostname, is_ip
 from .base import DesiredRecord, DnsProvider
 
 log = logging.getLogger(__name__)
 
 _trigger = threading.Event()
+_owner_lock = threading.Lock()  # worker dan tombol sync bisa berjalan bersamaan
 
 
 def request_dns_sync() -> None:
@@ -58,11 +63,37 @@ def build_providers(s: Settings, db: Session) -> list[DnsProvider]:
     return providers
 
 
-def desired_records(db: Session, s: Settings) -> dict[str, dict[tuple[str, str], DesiredRecord]]:
-    from ..labels import hosts_from_rule
-    from ..models import Node
+@dataclass(frozen=True)
+class Claim:
+    """Permintaan satu node atas satu hostname."""
+    node: Node
+    record: DesiredRecord
+    trusted: bool  # route dibuat atau diedit pengguna di server, bukan hanya dari label container
 
-    out: dict[str, dict[tuple[str, str], DesiredRecord]] = {"pihole": {}, "cloudflare": {}}
+
+@dataclass(frozen=True)
+class HostnameConflict:
+    """Node yang meminta hostname milik node lain. DNS-nya tidak dipindah sampai admin menyetujui."""
+    provider: str
+    name: str
+    node_id: int
+    node_name: str
+    owner_name: str
+
+
+def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
+    """provider -> hostname -> permintaan, paling banyak satu per node."""
+    out: dict[str, dict[str, list[Claim]]] = {"pihole": {}, "cloudflare": {}}
+
+    def put(provider: str, node: Node, r: Route, rec: DesiredRecord) -> None:
+        claims = out[provider].setdefault(rec.name, [])
+        trusted = r.source == "manual" or r.overridden
+        for i, c in enumerate(claims):
+            if c.node is node:  # beberapa route satu node: isi record dari route pertama
+                claims[i] = replace(c, trusted=c.trusted or trusted)
+                return
+        claims.append(Claim(node, rec, trusted))
+
     nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)
                        .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
     for node in nodes:
@@ -71,21 +102,89 @@ def desired_records(db: Session, s: Settings) -> dict[str, dict[tuple[str, str],
             if not r.enabled:
                 continue
             for host in hosts_from_rule(r.rule):
-                if r.dns_internal and ip_int:
-                    _put(out["pihole"], DesiredRecord(host, ip_int), node.name)
-                if r.cf_ip:
+                if not is_hostname(host):
+                    log.warning("hostname %r di node %s tidak valid, DNS-nya dilewati", host, node.name)
+                    continue
+                if r.dns_internal and is_ip(ip_int):
+                    put("pihole", node, r, DesiredRecord(host, ip_int))
+                if is_ip(r.cf_ip):
                     # Cloudflare tidak bisa mem-proxy IP private
                     proxied = not r.dns_private and (s.cloudflare_proxied_default if r.dns_proxied is None else r.dns_proxied)
-                    _put(out["cloudflare"], DesiredRecord(host, r.cf_ip, proxied=proxied), node.name)
+                    put("cloudflare", node, r, DesiredRecord(host, r.cf_ip, proxied=proxied))
     return out
 
 
-def _put(bucket: dict, rec: DesiredRecord, node: str) -> None:
-    key = (rec.name, rec.type)
-    if key in bucket and bucket[key] != rec:
-        log.warning("hostname %s didefinisikan di beberapa node, pakai yang pertama (abaikan %s)", rec.name, node)
-        return
-    bucket[key] = rec
+def _resolve(db: Session, s: Settings) -> tuple[dict[tuple[str, str], Claim], list[HostnameConflict]]:
+    """Tentukan satu node per hostname.
+
+    Pemilik yang tercatat selalu menang. Hostname berpindah node hanya lewat keputusan pengguna: route di server
+    (bila pemilik lama sudah tidak memakainya) atau persetujuan admin. Label container tidak pernah cukup,
+    karena isinya dikendalikan node itu sendiri.
+    """
+    owners = {(o.provider, o.name): o.node_id for o in
+              db.scalars(select(HostnameOwner).execution_options(populate_existing=True))}
+    current = {(m.provider, m.name): m.content for m in db.scalars(select(DnsRecord))}
+    names = dict(db.execute(select(Node.id, Node.name)).all())
+    winners: dict[tuple[str, str], Claim] = {}
+    conflicts: list[HostnameConflict] = []
+    for provider, hosts in _claims(db, s).items():
+        for host, claims in hosts.items():
+            key = (provider, host)
+            owner = owners.get(key)
+            trusted = [c for c in claims if c.trusted]
+            if owner is not None:
+                win = next((c for c in claims if c.node.id == owner), None) or next(iter(trusted), None)
+            else:
+                # Upgrade dari versi tanpa catatan pemilik: yang IP-nya sedang terpasang dianggap pemilik
+                win = next((c for c in claims if c.record.content == current.get(key)), None) or next(iter(trusted), None)
+                if win is None:
+                    # Hostname internal milik node lain tidak boleh diterbitkan ke publik oleh node ini, dan sebaliknya
+                    others = {v for (p, h), v in owners.items() if h == host and p != provider}
+                    others |= {c.node.id for (p, h), c in winners.items() if h == host and p != provider}
+                    owner = next(iter(others), None)
+                    win = next((c for c in claims if owner is None or c.node.id in others), None)
+            if win is not None:
+                winners[key], owner = win, win.node.id
+            conflicts += [HostnameConflict(provider, host, c.node.id, c.node.name, names.get(owner, ""))
+                          for c in claims if c is not win]
+    return winners, conflicts
+
+
+def hostname_conflicts(db: Session, s: Settings) -> list[HostnameConflict]:
+    return _resolve(db, s)[1]
+
+
+def _set_owner(db: Session, provider: str, name: str, node_id: int) -> None:
+    row = db.get(HostnameOwner, (provider, name)) or HostnameOwner(provider=provider, name=name)
+    row.node_id = node_id
+    db.add(row)
+
+
+def move_hostname(db: Session, s: Settings, provider: str, name: str, node_id: int, actor: str) -> bool:
+    """Admin memindahkan DNS hostname ke node yang memintanya. False bila permintaan itu tidak ada lagi."""
+    from ..inventory import audit
+
+    with _owner_lock:
+        c = next((c for c in hostname_conflicts(db, s) if (c.provider, c.name, c.node_id) == (provider, name, node_id)), None)
+        if c is None:
+            return False
+        _set_owner(db, provider, name, node_id)
+        audit(db, actor, "dns.move", f"[{provider}] {name}: {c.owner_name or '-'} -> {c.node_name}")
+        db.commit()
+    request_dns_sync()
+    return True
+
+
+def desired_records(db: Session, s: Settings) -> dict[str, dict[tuple[str, str], DesiredRecord]]:
+    """Record yang seharusnya ada. Pemilik tiap hostname ikut dicatat; commit dilakukan pemanggil."""
+    out: dict[str, dict[tuple[str, str], DesiredRecord]] = {"pihole": {}, "cloudflare": {}}
+    winners, conflicts = _resolve(db, s)
+    for (provider, host), c in winners.items():
+        _set_owner(db, provider, host, c.node.id)
+        out[provider][(host, c.record.type)] = c.record
+    for x in conflicts:
+        log.warning("[%s] %s milik node %s, permintaan node %s menunggu admin", x.provider, x.name, x.owner_name, x.node_name)
+    return out
 
 
 def reconcile(
@@ -95,8 +194,6 @@ def reconcile(
     s: Settings,
     res: SyncResult,
 ) -> None:
-    from ..models import DnsRecord
-
     pname = provider.name
     managed = {(m.name, m.type): m for m in db.scalars(select(DnsRecord).where(DnsRecord.provider == pname))}
 
@@ -111,7 +208,9 @@ def reconcile(
             existing = provider.get(d.name, d.type)
             same = [e for e in existing if e.content == d.content and (pname != "cloudflare" or e.proxied == d.proxied)]
             if same:
-                if m is None:  # isinya sudah persis sama -> aman diambil alih
+                if m is None and not s.dns_adopt_existing:
+                    continue  # record manual yang kebetulan sama: jangan dicatat sebagai milik control-plane
+                if m is None:
                     act(f"adopt {d.name} -> {d.content}")
                     if not s.dns_dry_run:
                         db.add(DnsRecord(provider=pname, name=d.name, type=d.type, content=d.content,
@@ -170,7 +269,9 @@ def run_sync(
     own = providers is None
     providers = build_providers(s, db) if own else providers
     try:
-        desired = desired_records(db, s)
+        with _owner_lock:
+            desired = desired_records(db, s)
+            db.commit()  # simpan pemilik hostname sebelum memanggil jaringan, supaya database tidak terkunci lama
         for p in providers:
             try:
                 reconcile(db, p, desired.get(p.name, {}), s, res)

@@ -4,13 +4,15 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .dns.sync import request_dns_sync
 from .labels import parse_labels
-from .models import AuditLog, Certificate, Container, Middleware, Node, Route, utcnow
+from .models import (
+    AuditLog, Certificate, Container, Middleware, Node, Route, acme_order_nodes, certificate_nodes, utcnow,
+)
 from .traefik import build_config, config_hash
 
 log = logging.getLogger(__name__)
@@ -45,6 +47,26 @@ def refresh_node_config(db: Session, node: Node, actor: str = "system") -> bool:
 def refresh_all_nodes(db: Session, actor: str = "system") -> None:
     for node in db.scalars(select(Node)):
         refresh_node_config(db, node, actor)
+
+
+def resolve_claim(db: Session, node: Node, claim: str, approve: bool, actor: str) -> bool:
+    """Setujui atau tolak agent yang mendaftar dengan nama node ini. False bila permintaannya sudah berganti."""
+    if not claim or claim != node.claim:
+        return False
+    if approve:
+        node.token_hash = node.claim_token_hash
+        db.flush()
+        # Private key sertifikat tidak ikut terkirim sampai admin mencentang node ini lagi
+        db.execute(delete(acme_order_nodes).where(acme_order_nodes.c.node_id == node.id))
+        if db.execute(delete(certificate_nodes).where(certificate_nodes.c.node_id == node.id)).rowcount:
+            audit(db, actor, "certificate.revoked", f"izin sertifikat {node.name} dicabut")
+        db.expire_all()
+    audit(db, actor, "node.claim.approve" if approve else "node.claim.reject", f"{node.name} dari {node.claim_from or '-'}")
+    node.claim_token_hash = node.claim_from = ""
+    db.flush()
+    refresh_node_config(db, node, actor)
+    db.commit()
+    return True
 
 
 def apply_report(db: Session, node: Node, report: dict[str, Any]) -> None:

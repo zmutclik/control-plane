@@ -1,4 +1,4 @@
-from conftest import ADMIN, container, get_config, register, report
+from conftest import ADMIN, approve_claim, container, get_config, register, report
 
 WHOAMI = {
     "traefik.enable": "true",
@@ -88,6 +88,7 @@ def test_global_middleware_and_reregister(client):
     client.put("/api/middlewares/sec", auth=ADMIN, json={"config": {"headers": {"stsSeconds": 31536000}}})
     assert get_config(client, token)["config"]["http"]["middlewares"]["sec"]["headers"]["stsSeconds"] == 31536000
     new_token = register(client)  # agent kehilangan token -> daftar ulang, node sama
+    approve_claim(client)
     assert new_token != token
     assert client.get("/api/agent/config", headers={"Authorization": f"Bearer {token}"}).status_code == 401
     assert len(client.get("/api/nodes", auth=ADMIN).json()) == 1

@@ -10,6 +10,11 @@
 <a class="btn small" href="/ui/nodes/{{ n.id }}">Tinjau</a></div>
 {% endfor %}
 
+{% for n in nodes if n.claim %}
+<div class="note warn"><div>Agent lain mendaftar dengan nama <b>{{ n.name }}</b>.</div>
+<a class="btn small" href="/ui/nodes/{{ n.id }}">Tinjau</a></div>
+{% endfor %}
+
 {% if dns_last and dns_last.errors %}
 <div class="note bad"><div><b>Sync DNS gagal</b> dengan {{ dns_last.errors|length }} error.</div><a class="btn small" href="/ui/dns">Lihat DNS</a></div>
 {% elif s.dns_dry_run %}

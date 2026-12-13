@@ -62,6 +62,12 @@ def register(client, name="vm-b"):
     return r.json()["token"]
 
 
+def approve_claim(client, node_id=1, approve=True):
+    claim = next(n["claim"] for n in client.get("/api/nodes", auth=ADMIN).json() if n["id"] == node_id)
+    r = client.post(f"/api/nodes/{node_id}/claim", auth=ADMIN, json={"claim": claim, "approve": approve})
+    assert r.status_code == 200, r.text
+
+
 def report(client, token, containers, **extra):
     body = {"agent_version": "test", "internal_ip": "10.0.0.11", "docker_network": "proxy",
             "containers": containers, **extra}

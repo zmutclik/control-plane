@@ -22,12 +22,13 @@ from ..db import get_db
 from ..dns import sync as dns_sync
 from ..dns.cloudflare import CloudflareProvider
 from ..installer import public_url
-from ..inventory import audit, node_config, refresh_node_config
+from ..inventory import audit, node_config, refresh_node_config, resolve_claim
 from ..labels import hosts_from_rule
 from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
 from ..route_ops import create_route, delete_route, patch_route, reset_route
-from ..schemas import RouteCreate, RoutePatch
-from ..traefik import redact_config, resolve_target
+from ..schemas import NodePatch, RouteCreate, RoutePatch
+from ..traefik import is_unsafe, redact_config, resolve_target
+from ..validate import is_hostname
 
 # Operator boleh melihat semua halaman dan mengelola route; endpoint lain meminta require_admin
 router = APIRouter(dependencies=[Depends(require_login)], include_in_schema=False)
@@ -55,13 +56,16 @@ def route_state(r: Route) -> dict[str, str]:
     if node.status != "approved":
         return state("warn", "Tertahan", "Node belum disetujui atau dinonaktifkan, jadi route tidak dikirim.")
     containers = {c.name: c for c in node.containers}
-    if not resolve_target(r, node, containers):
+    url = resolve_target(r, node, containers)
+    if not url:
         c = containers.get(r.container_name)
         if c is None:
             return state("bad", "Container tidak ada", f"Container {r.container_name} tidak ditemukan di node ini.")
         if c.state != "running":
             return state("bad", "Container tidak jalan", f"Route aktif lagi setelah container {c.name} dijalankan.")
         return state("bad", "Tujuan tidak terjangkau", "Container tidak punya IP atau port yang bisa dihubungi Traefik.")
+    if is_unsafe(r, url):
+        return state("bad", "Ditolak", "Route memuat '{{', yang dijalankan Traefik sebagai template.")
     if node.config_hash != node.config_applied_hash:
         return state("warn", "Menunggu agent", "Perubahan sudah disimpan, agent belum menerapkannya.")
     return state("ok", "Diterapkan", "Config route ini sudah ditulis agent untuk Traefik.")
@@ -69,7 +73,7 @@ def route_state(r: Route) -> dict[str, str]:
 
 def host_url(r: Route, host: str) -> str:
     """Alamat yang dibuka pengguna untuk hostname route ini. Kosong bila bukan hostname biasa."""
-    if not re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*", host):
+    if not is_hostname(host):
         return ""
     # Route yang dibatasi ke satu path akan 404 di "/", jadi sertakan path-nya
     paths = re.findall(r"(?<![!A-Za-z])Path(?:Prefix)?\(\s*[`\"](/[^`\"]*)[`\"]\s*\)", r.rule)
@@ -93,6 +97,9 @@ _OK = {
     "cf-deleted": "Token Cloudflare dihapus dari control-plane.",
     "cert-deleted": "Sertifikat dihapus.",
     "dns": "Sync DNS selesai dijalankan.",
+    "dns-moved": "Hostname dipindahkan. DNS menyusul dalam beberapa detik.",
+    "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, centang lagi di menu Sertifikat.",
+    "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
 }
 
 
@@ -170,13 +177,29 @@ def node_update(
     node = db.get(Node, node_id)
     if node is None or status not in {"approved", "pending", "disabled"}:
         raise HTTPException(400)
+    try:
+        ips = NodePatch(internal_ip_override=internal_ip_override, public_ip_override=public_ip_override)
+    except ValidationError as e:
+        return _back(f"/ui/nodes/{node_id}?error=" + quote(_err(e)) + "#setelan")
     node.status = status
-    node.internal_ip_override = internal_ip_override.strip()
-    node.public_ip_override = public_ip_override.strip()
+    node.internal_ip_override, node.public_ip_override = ips.internal_ip_override, ips.public_ip_override
     audit(db, user, "node.update", f"{node.name} status={status}")
     refresh_node_config(db, node, user)
     db.commit()
     return _back(f"/ui/nodes/{node_id}?ok=node")
+
+
+@router.post("/ui/nodes/{node_id}/claim")
+def node_claim(
+    node_id: int, claim: str = Form(""), decision: str = Form(""), db: Session = Depends(get_db),
+    user: str = Depends(require_admin),
+):
+    node = db.get(Node, node_id)
+    if node is None or decision not in {"approve", "reject"}:
+        raise HTTPException(400)
+    if not resolve_claim(db, node, claim, decision == "approve", user):
+        return _back(f"/ui/nodes/{node_id}?error=" + quote("Permintaan itu sudah berganti. Periksa lagi yang terbaru."))
+    return _back(f"/ui/nodes/{node_id}?ok=claim-{'approved' if decision == 'approve' else 'rejected'}")
 
 
 @router.post("/ui/nodes/{node_id}/delete")
@@ -529,8 +552,11 @@ def _host_routes(db: Session) -> dict[str, list[Route]]:
 @router.get("/ui/dns")
 def dns_page(request: Request, db: Session = Depends(get_db)):
     records = list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
+    s = get_settings()
+    active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": bool(app_settings.cloudflare_dns_token(db, s))}
     return templates.TemplateResponse(request, "dns.html", {
         "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": bool(app_settings.cloudflare_dns_token(db, get_settings())),
+        "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
         "cf_state": _cf_state(db),
         "cf_routes": _cf_routes(db),
         "last": dns_sync.last_result, "s": get_settings(),
@@ -541,6 +567,16 @@ def dns_page(request: Request, db: Session = Depends(get_db)):
 def dns_sync_now(db: Session = Depends(get_db)):
     dns_sync.run_sync(db)
     return _back("/ui/dns?ok=dns")
+
+
+@router.post("/ui/dns/move")
+def dns_move(
+    provider: str = Form(...), name: str = Form(...), node_id: int = Form(...), db: Session = Depends(get_db),
+    user: str = Depends(require_admin),
+):
+    if not dns_sync.move_hostname(db, get_settings(), provider, name, node_id, user):
+        raise HTTPException(409, "node itu tidak sedang meminta hostname ini")
+    return _back("/ui/dns?ok=dns-moved")
 
 
 @router.get("/ui/audit")
