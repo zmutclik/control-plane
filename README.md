@@ -118,12 +118,21 @@ cp .env.example .env      # isi password, CP_ENROLL_TOKEN, token Cloudflare, Pi-
 docker compose up -d --build
 ```
 
-**VM B, C, dst (node):**
+**VM B, C, dst (node):** satu perintah, tanpa menyalin repo. Perintahnya juga ada di menu **Tambah node**.
 ```bash
-cd deploy/node
-cp .env.example .env      # CP_SERVER_URL + CP_ENROLL_TOKEN (sama dengan server)
-docker compose up -d --build
+curl -fsSL https://control.rs.local/install.sh | sudo sh
 ```
+Skrip memasang Docker bila belum ada, meminta `CP_ENROLL_TOKEN`, lalu menjalankan Traefik dan agent dari
+`/opt/control-plane-node`. Jalankan lagi perintah yang sama untuk memperbarui agent; pengaturan lama dipertahankan.
+
+Tanpa pertanyaan (mis. untuk Ansible), isi lewat env. `CP_INTERNAL_IP`, `CP_PUBLIC_IP`, dan `CP_DETECT_PUBLIC_IP`
+juga diterima:
+```bash
+curl -fsSL https://control.rs.local/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b sh
+```
+
+Cara manual dari repo tetap bisa: `cd deploy/node`, salin `.env.example` ke `.env`, lalu `docker compose up -d --build`.
+
 VM tidak menyimpan file config: route, middleware, dan sertifikat diatur di server. Port 80 dan 443 VM harus
 kosong. Aplikasi cukup diberi label atau dibuatkan route di UI, tanpa perlu ikut network khusus.
 Node muncul otomatis di dashboard server.
@@ -216,6 +225,7 @@ server/app/
   acme_client.py   klien Let's Encrypt (DNS-01)
   acme_worker.py   permintaan + perpanjangan otomatis
   app_settings.py  pengaturan dari UI (token Cloudflare, terenkripsi)
+  installer.py     /install.sh + paket agent untuk VM baru
   traefik.py       builder dynamic config per node
   inventory.py     terima laporan agent, sinkron route label
   route_ops.py     create/edit/delete route (dipakai API & UI)

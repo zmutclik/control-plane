@@ -2,7 +2,9 @@
 services:
   control-plane:
     image: control-plane-server:latest
-    build: ../../server
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
     container_name: control-plane
     restart: unless-stopped
     env_file: .env
