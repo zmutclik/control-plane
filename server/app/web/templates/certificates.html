@@ -3,32 +3,30 @@
 {% block title %}Sertifikat - control-plane{% endblock %}
 {% block body_attr %}{% if busy %}data-refresh="10"{% endif %}{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Sertifikat</h1><p>Route HTTPS dengan hostname yang cocok memakai sertifikat di sini secara otomatis.</p></div>
+<div class="head"><div><h1>Sertifikat</h1><p>Dipakai otomatis oleh route HTTPS yang hostname-nya cocok.</p></div>
 {% if certs or orders %}<div class="actions"><a class="btn" href="/ui/certificates/new">Unggah sertifikat</a><a class="btn primary" href="/ui/certificates/{{ 'letsencrypt' if cf.ready else 'cloudflare' }}">Minta Let's Encrypt</a></div>{% endif %}</div>
 
 {% for o in orders %}
 <div class="note {{ 'bad' if o.status == 'error' else '' }}"><div><b>{{ o.domains|join(', ') }}</b><br>
-{% if o.status == 'error' %}Let's Encrypt belum menerbitkan sertifikat ini. {{ o.last_error }}<br><span class="small">Dicoba lagi otomatis {{ m.waktu(o.next_attempt) }}.</span>{% else %}Sedang diminta ke Let's Encrypt. Biasanya 1 sampai 2 menit, dan halaman ini menyegarkan diri.{% endif %}</div>
+{% if o.status == 'error' %}{{ o.last_error }}<br><span class="small">Dicoba lagi otomatis {{ m.waktu(o.next_attempt) }}.</span>{% else %}Sedang diminta ke Let's Encrypt. Biasanya 1 sampai 2 menit.{% endif %}</div>
 <div class="actions" style="flex:none">{% if o.status == 'error' %}<form method="post" action="/ui/certificates/orders/{{ o.id }}/retry"><button class="btn small">Coba lagi</button></form>{% endif %}
 <form method="post" action="/ui/certificates/orders/{{ o.id }}/delete" data-confirm="Hapus permintaan ini?" data-detail="{{ o.domains|join(', ') }} tidak akan diminta lagi." data-action="Hapus permintaan"><button class="btn small danger">Hapus</button></form></div></div>
 {% endfor %}
 
 <section class="panel">
-{% if certs %}<div class="scroll"><table class="cards"><thead><tr><th>Sertifikat</th><th>Domain</th><th>Status</th><th>Berlaku sampai</th><th>Dikirim ke</th><th>Dipakai route</th><th></th></tr></thead><tbody>
+{% if certs %}<div class="scroll"><table class="cards"><thead><tr><th>Sertifikat</th><th>Domain</th><th>Berlaku</th><th>Node</th><th>Route</th></tr></thead><tbody>
 {% for x in certs %}{% set c = x.c %}{% set blocked = x.routes|rejectattr('allowed')|list %}<tr>
 <td><a class="name" href="/ui/certificates/{{ c.id }}">{{ c.name }}</a><span class="sub">{{ c.issuer }}{{ ', otomatis' if x.order else ', diunggah' }}</span></td>
 <td data-l="Domain"><span>{% for d in c.domains[:4] %}<code style="display:block;white-space:nowrap">{{ d }}</code>{% endfor %}{% if c.domains|length > 4 %}<span class="sub">dan {{ c.domains|length - 4 }} lainnya</span>{% endif %}</span></td>
-<td data-l="Status"><span>{{ m.status_cert(c) }}{% if x.order and x.order.status == 'error' %}<span class="sub" style="color:var(--bad)">Perpanjangan gagal</span>{% elif not c.chain_complete %}<span class="sub" style="color:var(--warn)">CA bundle belum ada</span>{% endif %}</span></td>
-<td data-l="Sampai" class="num">{{ c.not_after.strftime('%Y-%m-%d') }}</td>
-<td data-l="Node">{{ c.node_names|join(', ') or 'Belum ada node' }}</td>
-<td data-l="Route"><span>{{ x.routes|selectattr('allowed')|list|length }}{% if blocked %}<span class="sub" style="color:var(--warn)">{{ blocked|length }} cocok, node belum diizinkan</span>{% endif %}</span></td>
-<td class="end"><a class="btn small" href="/ui/certificates/{{ c.id }}" aria-label="Kelola {{ c.name }}">Kelola</a></td></tr>{% endfor %}
+<td data-l="Berlaku"><span>{{ m.status_cert(c) }}<span class="sub num">sampai {{ c.not_after.strftime('%Y-%m-%d') }}</span>{% if x.order and x.order.status == 'error' %}<span class="sub" style="color:var(--bad)">Perpanjangan gagal</span>{% elif not c.chain_complete %}<span class="sub" style="color:var(--warn)">CA bundle belum ada</span>{% endif %}</span></td>
+<td data-l="Node">{{ c.node_names|join(', ') or '-' }}</td>
+<td data-l="Route"><span>{{ x.routes|selectattr('allowed')|list|length }}{% if blocked %}<span class="sub" style="color:var(--warn)">{{ blocked|length }} di node yang belum diizinkan</span>{% endif %}</span></td></tr>{% endfor %}
 </tbody></table></div>
-{% elif orders %}<div class="empty"><h3>Belum ada sertifikat yang terbit</h3><p>Sertifikat muncul di sini setelah permintaan di atas selesai.</p></div>
-{% else %}<div class="empty"><h3>Belum ada sertifikat</h3><p>Minta gratis dari Let's Encrypt lewat Cloudflare dan diperpanjang otomatis, atau unggah yang Anda beli sendiri, misalnya Sectigo.</p>
+{% elif orders %}<div class="empty"><h3>Belum ada sertifikat yang terbit</h3></div>
+{% else %}<div class="empty"><h3>Belum ada sertifikat</h3><p>Minta gratis dari Let's Encrypt, atau unggah milik sendiri.</p>
 <div class="actions" style="justify-content:center"><a class="btn primary" href="/ui/certificates/{{ 'letsencrypt' if cf.ready else 'cloudflare' }}">{{ "Minta Let's Encrypt" if cf.ready else 'Hubungkan Cloudflare' }}</a><a class="btn" href="/ui/certificates/new">Unggah sertifikat</a></div></div>{% endif %}
 </section>
 
-<section class="panel"><div class="panel-head"><div><h2>Cloudflare</h2><p>{% if cf.own %}Bisa mengelola {{ cf.zones|join(', ') }}. Record DNS {{ 'ikut dikelola' if cf.dns else 'tidak dikelola' }}.{% elif cf.env %}Token diambil dari <code>CP_CLOUDFLARE_API_TOKEN</code> di server.{% else %}Diperlukan untuk meminta sertifikat Let's Encrypt, termasuk wildcard.{% endif %}</p></div>
-<div class="actions"><span class="st {{ 'ok' if cf.ready }}">{{ 'Terhubung' if cf.ready else 'Belum diatur' }}</span><a class="btn small" href="/ui/certificates/cloudflare">Atur Cloudflare</a></div></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Cloudflare</h2><p>{% if cf.own %}{{ cf.zones|join(', ') }}{% elif cf.env %}Token diambil dari <code>CP_CLOUDFLARE_API_TOKEN</code> di server.{% else %}Diperlukan untuk sertifikat Let's Encrypt.{% endif %}</p></div>
+<div class="actions"><span class="st {{ 'ok' if cf.ready }}">{{ 'Terhubung' if cf.ready else 'Belum diatur' }}</span><a class="btn small" href="/ui/certificates/cloudflare">Atur</a></div></div></section>
 {% endblock %}

@@ -138,11 +138,8 @@ def _err(e: ValidationError) -> str:
 @router.get("/")
 def dashboard(request: Request, db: Session = Depends(get_db)):
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
-    dns_count = db.scalar(select(func.count()).select_from(DnsRecord)) or 0
     return templates.TemplateResponse(request, "dashboard.html", {
-        "expiring": _expiring(db),
-        "cf_dns": bool(app_settings.cloudflare_dns_token(db, get_settings())), "cf_ready": _cf_state(db)["ready"],
-        "nodes": nodes, "dns_count": dns_count, "dns_last": dns_sync.last_result, "s": get_settings(),
+        "expiring": _expiring(db), "nodes": nodes, "dns_last": dns_sync.last_result, "s": get_settings(),
     })
 
 

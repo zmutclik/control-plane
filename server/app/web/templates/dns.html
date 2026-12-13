@@ -3,27 +3,25 @@
 {% block title %}DNS - control-plane{% endblock %}
 {% block content %}
 {% set pihole = s.pihole_url and s.pihole_password %}
-<div class="head"><div><h1>DNS</h1><p>Hostname dari route aktif didaftarkan otomatis. Sync berjalan tiap {{ s.dns_sync_interval }} detik dan setiap kali config node berubah.</p></div>
+<div class="head"><div><h1>DNS</h1><p>Hostname route aktif didaftarkan otomatis tiap {{ s.dns_sync_interval }} detik.</p></div>
 {% if pihole or cf %}<form method="post" action="/ui/dns/sync" data-op><button class="btn primary">Sync sekarang</button></form>{% endif %}</div>
 
-{% if s.dns_dry_run %}<div class="note warn"><div><b>Mode simulasi aktif.</b> Rencana perubahan ditampilkan, tetapi tidak ada yang diterapkan. Set <code>CP_DNS_DRY_RUN=false</code> di server untuk menerapkannya.</div></div>{% endif %}
+{% if s.dns_dry_run %}<div class="note warn"><div><b>Mode simulasi aktif.</b> Tidak ada perubahan yang diterapkan sampai <code>CP_DNS_DRY_RUN=false</code> di server.</div></div>{% endif %}
 
-<section class="panel"><div class="scroll"><table class="cards"><thead><tr><th>Penyedia</th><th>Status</th><th>Dipakai untuk</th></tr></thead><tbody>
-<tr><td class="name">Pi-hole</td><td data-l="Status"><span class="st {{ 'ok' if pihole }}">{{ 'Terpasang' if pihole else 'Belum diatur' }}</span></td><td data-l="Fungsi"><span>Jaringan internal, menuju IP internal node.<span class="sub">{% if pihole %}{{ s.pihole_url }}{% else %}Isi <code>CP_PIHOLE_URL</code> dan <code>CP_PIHOLE_PASSWORD</code> di server.{% endif %}</span></span></td></tr>
-<tr><td class="name">Cloudflare</td><td data-l="Status"><span class="st {{ 'ok' if cf }}">{{ 'DNS menyala' if cf else 'DNS mati' if cf_state.ready else 'Belum diatur' }}</span></td><td data-l="Fungsi"><span>Route Private menuju IP internal node, route Publik menuju IP publik node.<span class="sub">
-{%- if cf %}{% set missing = cf_routes|rejectattr('cf_ip')|list %}{% if not cf_routes %}Belum ada route yang memintanya. Buka route, lalu pilih Private atau Publik.{% elif missing %}Belum dibuat untuk {{ missing|map(attribute='name')|join(', ') }}, karena IP node-nya belum diisi. Isi di tab Pengaturan node.{% else %}Untuk route {{ cf_routes|map(attribute='name')|join(', ') }}.{% endif %}
-{%- elif cf_state.ready %}Token sudah terhubung untuk sertifikat, tetapi belum diizinkan membuat record DNS. <a href="/ui/certificates/cloudflare">Nyalakan</a>
-{%- else %}<a href="/ui/certificates/cloudflare">Hubungkan Cloudflare</a>{% endif %}</span></span></td></tr>
+<section class="panel"><div class="scroll"><table class="cards"><thead><tr><th>Penyedia</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>
+<tr><td class="name">Pi-hole</td><td data-l="Status"><span class="st {{ 'ok' if pihole }}">{{ 'Terpasang' if pihole else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">{% if pihole %}{{ s.pihole_url }}{% else %}Isi <code>CP_PIHOLE_URL</code> dan <code>CP_PIHOLE_PASSWORD</code> di server.{% endif %}</span></td></tr>
+<tr><td class="name">Cloudflare</td><td data-l="Status"><span class="st {{ 'ok' if cf }}">{{ 'DNS menyala' if cf else 'DNS mati' if cf_state.ready else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">
+{%- if cf %}{% set missing = cf_routes|rejectattr('cf_ip')|list %}{% if not cf_routes %}Belum ada route yang memintanya. Pilih Private atau Publik di halaman route.{% elif missing %}Belum dibuat untuk {{ missing|map(attribute='name')|join(', ') }}. Isi dulu IP di Pengaturan node.{% else %}Untuk route {{ cf_routes|map(attribute='name')|join(', ') }}.{% endif %}
+{%- elif cf_state.ready %}Token sudah terhubung, tetapi hanya untuk sertifikat. <a href="/ui/certificates/cloudflare">Nyalakan</a>
+{%- else %}<a href="/ui/certificates/cloudflare">Hubungkan Cloudflare</a>{% endif %}</span></td></tr>
 </tbody></table></div></section>
 
 {% if last and (pihole or cf) %}
-<section class="panel"><div class="panel-head"><div><h2>Hasil sync terakhir</h2><p>{{ last.started.strftime('%Y-%m-%d %H:%M:%S') }} (waktu server)</p></div>
-{% if last.errors %}<span class="st bad">{{ last.errors|length }} error</span>{% else %}<span class="st ok">Tanpa error</span>{% endif %}</div>
-{% if last.errors %}<ul class="log" style="color:var(--bad)">{% for e in last.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-{% if last.actions %}<ul class="log">{% for a in last.actions %}<li>{{ a }}</li>{% endfor %}</ul>{% elif not last.errors %}<div class="panel-body mute">Tidak ada perubahan. Semua record sudah sesuai.</div>{% endif %}</section>
+<details class="panel" {{ 'open' if last.errors }}><summary>Sync terakhir <span class="st {{ 'bad' if last.errors else 'ok' }}">{{ '%d error'|format(last.errors|length) if last.errors else '%d perubahan'|format(last.actions|length) if last.actions else 'Semua sudah sesuai' }}</span></summary>
+<ul class="log">{% for e in last.errors %}<li style="color:var(--bad)">{{ e }}</li>{% endfor %}{% for a in last.actions %}<li>{{ a }}</li>{% endfor %}<li class="mute">{{ last.started.strftime('%Y-%m-%d %H:%M:%S') }} (waktu server)</li></ul></details>
 {% endif %}
 
-<section class="panel"><div class="panel-head"><div><h2>Record yang dikelola</h2><p>Record ini dihapus otomatis bila route-nya tidak dipakai lagi{{ '' if s.dns_delete_stale else ' (saat ini dimatikan)' }}.</p></div>
+<section class="panel"><div class="panel-head"><div><h2>Record</h2>{% if not s.dns_delete_stale %}<p>Record lama tidak dihapus otomatis.</p>{% endif %}</div>
 {% if records %}<div class="filter" data-filter="#tbl-dns" data-none="#none-dns"><input type="search" placeholder="Cari hostname atau IP" aria-label="Cari record"></div>{% endif %}</div>
 {% if records %}<div class="scroll"><table class="cards" id="tbl-dns"><thead><tr><th>Hostname</th><th>Menuju</th><th>Route</th><th>Diperbarui</th></tr></thead><tbody>
 {% for name, rs in records|groupby('name') %}<tr><td>{{ m.host_link(name, (urls or {}).get(name)) }}</td>
@@ -32,5 +30,5 @@
 <td data-l="Diperbarui" class="mute">{{ m.waktu(rs|map(attribute='updated_at')|max) }}</td></tr>
 {% endfor %}
 </tbody></table></div><div class="empty" id="none-dns" hidden><h3>Tidak ada record yang cocok</h3></div>
-{% else %}<div class="empty"><h3>Belum ada record</h3><p>{% if pihole or cf %}Record muncul setelah ada route aktif dengan DNS menyala.{% else %}Atur Pi-hole atau Cloudflare supaya record bisa dibuat.{% endif %}</p></div>{% endif %}</section>
+{% else %}<div class="empty"><h3>Belum ada record</h3><p>{% if pihole or cf %}Record muncul setelah ada route yang memakai DNS.{% else %}Atur Pi-hole atau Cloudflare supaya record bisa dibuat.{% endif %}</p></div>{% endif %}</section>
 {% endblock %}
