@@ -203,7 +203,7 @@ def reconcile(
     managed = {(m.name, m.type): m for m in db.scalars(select(DnsRecord).where(DnsRecord.provider == pname))}
 
     def act(msg: str) -> str:
-        res.actions.append(f"[{pname}] {'(dry-run) ' if s.dns_dry_run else ''}{msg}")
+        res.actions.append(f"[{pname}] {'(simulasi) ' if s.dns_dry_run else ''}{msg}")
         return res.actions[-1]
 
     for key, d in sorted(desired.items()):
@@ -217,7 +217,7 @@ def reconcile(
                 if m is None and not s.dns_adopt_existing:
                     continue  # record manual yang kebetulan sama: jangan dicatat sebagai milik control-plane
                 if m is None:
-                    line = act(f"adopt {d.name} -> {d.content}")
+                    line = act(f"ambil alih {d.name} -> {d.content}")
                     if not s.dns_dry_run:
                         res.applied.add(line)
                         db.add(DnsRecord(provider=pname, name=d.name, type=d.type, content=d.content,
@@ -226,15 +226,15 @@ def reconcile(
                     m.content, m.proxied, m.external_id = d.content, d.proxied, same[0].external_id
                 continue
             if existing and m is None and not s.dns_adopt_existing:
-                act(f"SKIP {d.name}: sudah ada record manual ({existing[0].content}), tidak diubah")
+                act(f"dilewati {d.name}: sudah ada record manual ({existing[0].content}), tidak diubah")
                 continue
             if existing:
                 target = next((e for e in existing if m and e.external_id == m.external_id), existing[0])
-                line = act(f"update {d.name}: {target.content} -> {d.content}")
+                line = act(f"ubah {d.name}: {target.content} -> {d.content}")
                 if not s.dns_dry_run:
                     ext = provider.update(target, d)
             else:
-                line = act(f"create {d.name} -> {d.content}{' (proxied)' if d.proxied else ''}")
+                line = act(f"buat {d.name} -> {d.content}{' (lewat proxy)' if d.proxied else ''}")
                 if not s.dns_dry_run:
                     ext = provider.create(d)
             if not s.dns_dry_run:
@@ -263,7 +263,7 @@ def reconcile(
             act(f"tunda hapus {m.name} ({m.content}): tidak dipakai, dihapus setelah {s.dns_delete_delay} detik")
             continue
         try:
-            line = act(f"delete {m.name} ({m.content})")
+            line = act(f"hapus {m.name} ({m.content})")
             if s.dns_dry_run:
                 continue
             for e in provider.get(m.name, m.type):
@@ -273,7 +273,7 @@ def reconcile(
             res.applied.add(line)
             _unused_since.pop(timer, None)
         except Exception as e:
-            res.errors.append(f"[{pname}] delete {m.name}: {e}")
+            res.errors.append(f"[{pname}] hapus {m.name}: {e}")
             log.exception("DNS delete %s gagal", m.name)
 
 
@@ -297,7 +297,7 @@ def run_sync(
             except Exception as e:
                 res.errors.append(f"[{p.name}] {e}")
                 log.exception("provider %s gagal", p.name)
-        # Rencana, SKIP, dan error yang sama berulang di setiap sync, jadi cukup dicatat saat pertama muncul
+        # Rencana, record yang dilewati, dan error yang sama berulang di setiap sync, jadi cukup dicatat saat pertama muncul
         seen = {*last_result.actions, *last_result.errors} if last_result else set()
         news = [x for x in res.actions + res.errors if x in res.applied or x not in seen]
         if news:

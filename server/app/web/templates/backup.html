@@ -2,12 +2,12 @@
 {% import "_macros.html" as m with context %}
 {% block title %}Cadangan - control-plane{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Cadangan</h1><p>Kembalikan data dari file cadangan yang dikirim bot Telegram.</p></div></div>
-{% if blocked %}<section class="panel"><div class="empty"><h3>Impor belum bisa dipakai</h3><p>{{ blocked }}</p></div></section>{% else %}
-<div class="note warn"><div><b>Semua data sekarang diganti isi cadangan.</b> Node, route, sertifikat, dan riwayat kembali ke kondisi saat cadangan dibuat. Config Traefik dan DNS langsung mengikuti.</div></div>
-<form method="post" action="/ui/backup/restore" enctype="multipart/form-data" class="stack" style="gap:20px" data-confirm="Ganti semua data dengan isi cadangan?" data-detail="Data sekarang disimpan dulu sebagai cadangan di folder data server." data-action="Impor cadangan">
+<div class="head"><div><h1>Cadangan</h1><p>Pulihkan data dari file cadangan yang dikirim bot Telegram.</p></div></div>
+{% if blocked %}<section class="panel"><div class="empty"><h3>Cadangan belum bisa dipulihkan</h3><p>{{ blocked }}</p></div></section>{% else %}
+<div class="note warn"><div><b>Semua data sekarang diganti isi cadangan.</b></div></div>
+<form method="post" action="/ui/backup/restore" enctype="multipart/form-data" class="stack" style="gap:20px" data-confirm="Ganti semua data dengan isi cadangan?" data-detail="Node, route, sertifikat, dan riwayat kembali ke kondisi saat cadangan dibuat. Data sekarang disalin dulu ke folder data server." data-action="Pulihkan cadangan">
 <section class="panel"><div class="panel-body"><div class="fields">
 <div class="field"><label for="file">File cadangan</label><input type="file" id="file" name="file" accept=".enc" required aria-describedby="file-h"><p class="hint" id="file-h">File <code>.db.gz.enc</code> asli, tidak perlu diekstrak. <code>CP_SECRET_KEY</code> server ini harus sama dengan saat cadangan dibuat.</p></div>
 </div></div></section>
-<div class="savebar"><button class="btn danger">Impor cadangan</button></div></form>{% endif %}
+<div class="savebar"><button class="btn danger">Pulihkan cadangan</button></div></form>{% endif %}
 {% endblock %}

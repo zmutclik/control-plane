@@ -23,7 +23,7 @@
   <form method="post" action="/logout" class="me" data-op><span>{{ user.username }}</span><button class="btn small">Keluar</button></form>{% endif %}
 </div></header>
 <main id="isi">
-{% if error %}<div class="note bad" role="alert"><div><b>Belum tersimpan.</b> {{ error }}</div></div>{% endif %}
+{% if error %}<div class="note bad" role="alert"><div><b>Gagal.</b> {{ error }}</div></div>{% endif %}
 {% if ok_message %}<div class="note ok" role="status"><div>{{ ok_message }}</div></div>{% endif %}
 {% block content %}{% endblock %}
 </main>

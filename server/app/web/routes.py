@@ -54,7 +54,7 @@ def route_state(r: Route) -> dict[str, str]:
     if not r.enabled:
         return state("", "Nonaktif", "Route dimatikan di server.")
     if node.status != "approved":
-        return state("warn", "Tertahan", "Node belum disetujui atau dinonaktifkan, jadi route tidak dikirim.")
+        return state("warn", "Node belum aktif", "Route dikirim setelah node disetujui atau diaktifkan lagi.")
     containers = {c.name: c for c in node.containers}
     url = resolve_target(r, node, containers)
     if not url:
@@ -89,14 +89,14 @@ _OK = {
     "deleted": "Route dihapus.",
     "disabled": "Route dinonaktifkan.",
     "reset": "Route kembali mengikuti label saat agent melapor berikutnya.",
-    "cert": "Sertifikat disimpan. Node yang dicentang menerimanya dalam beberapa detik bila punya route yang cocok.",
+    "cert": "Sertifikat disimpan dan dikirim ke node terpilih yang punya route cocok.",
     "requested": "Permintaan dikirim ke Let's Encrypt. Biasanya selesai dalam 1 sampai 2 menit.",
     "order-deleted": "Permintaan sertifikat dihapus.",
     "cert-deleted": "Sertifikat dihapus.",
-    "restored": "Cadangan diimpor. Node kembali online setelah agent melapor, biasanya kurang dari 1 menit.",
-    "dns": "Sync DNS selesai dijalankan.",
+    "restored": "Cadangan dipulihkan. Node kembali online setelah agent melapor, biasanya kurang dari 1 menit.",
+    "dns": "Sync DNS selesai.",
     "dns-moved": "Hostname dipindahkan. DNS menyusul dalam beberapa detik.",
-    "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, centang lagi di menu Sertifikat.",
+    "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, kirim lagi lewat menu Sertifikat.",
     "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
 }
 
@@ -138,7 +138,7 @@ def _cf_routes(db: Session) -> list[Route]:
 
 
 def _err(e: ValidationError) -> str:
-    return "; ".join(str(x.get("msg")) for x in e.errors())
+    return "; ".join(str(x.get("msg")).removeprefix("Value error, ") for x in e.errors())
 
 
 @router.get("/")
@@ -256,13 +256,22 @@ def _own_certs(db: Session, r: Route) -> list[dict]:
     return out
 
 
+def _dns_removal() -> str:
+    """Nasib record DNS setelah route dihapus, sesuai pengaturan server."""
+    s = get_settings()
+    if not s.dns_delete_stale:
+        return "Record DNS-nya tidak dihapus otomatis."
+    wait = f"sekitar {s.dns_delete_delay // 60} menit" if s.dns_delete_delay >= 60 else "beberapa saat"
+    return f"Record DNS-nya dihapus setelah {wait}."
+
+
 @router.get("/ui/routes/{route_id}")
 def route_edit(request: Request, route_id: int, db: Session = Depends(get_db), error: str = ""):
     r = db.get(Route, route_id)
     if r is None:
         raise HTTPException(404)
     return templates.TemplateResponse(request, "route.html", {"r": r, "error": error, "own_certs": _own_certs(db, r),
-        "cf_dns": get_settings().cloudflare_dns_on})
+        "dns_removal": _dns_removal(), "cf_dns": get_settings().cloudflare_dns_on})
 
 
 @router.post("/ui/routes/{route_id}")
@@ -509,23 +518,27 @@ def _host_routes(db: Session) -> dict[str, list[Route]]:
 
 
 @router.get("/ui/dns")
-def dns_page(request: Request, db: Session = Depends(get_db)):
+def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = False):
     records = list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
     s = get_settings()
     active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": s.cloudflare_dns_on}
+    last = dns_sync.last_result
+    errors = last.errors if last else []
     return templates.TemplateResponse(request, "dns.html", {
+        "error": "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else "",
+        "failing": {p for p in active if any(e.startswith(f"[{p}]") for e in errors)},
         "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
         "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
         "cf_state": _cf_state(),
         "cf_routes": _cf_routes(db),
-        "last": dns_sync.last_result, "s": get_settings(),
+        "last": last, "s": get_settings(),
     })
 
 
 @router.post("/ui/dns/sync")
 def dns_sync_now(db: Session = Depends(get_db)):
-    dns_sync.run_sync(db)
-    return _back("/ui/dns?ok=dns")
+    res = dns_sync.run_sync(db)
+    return _back("/ui/dns?failed=1" if res.errors else "/ui/dns?ok=dns")
 
 
 @router.post("/ui/dns/move")

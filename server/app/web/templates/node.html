@@ -17,7 +17,7 @@
 <div class="note warn"><div><b>Node ini menunggu persetujuan.</b> Setujui hanya bila Anda mengenali VM ini.</div>
 <form method="post" action="/ui/nodes/{{ node.id }}"><input type="hidden" name="status" value="approved"><input type="hidden" name="internal_ip_override" value="{{ node.internal_ip_override }}"><input type="hidden" name="public_ip_override" value="{{ node.public_ip_override }}"><button class="btn primary">Setujui node</button></form></div>
 {% elif node.status == 'disabled' %}
-<div class="note bad"><div><b>Node ini dinonaktifkan.</b> DNS-nya dicabut, tetapi Traefik di VM masih memakai config terakhir. Aktifkan lagi di tab Pengaturan. Selama ada node yang dinonaktifkan, setiap node baru perlu disetujui.</div></div>
+<div class="note bad"><div><b>Node ini dinonaktifkan.</b> Traefik di VM masih memakai config terakhir. Aktifkan lagi di tab Pengaturan.</div></div>
 {% elif not online(node) %}
 <div class="note bad"><div><b>Agent tidak melapor.</b> Periksa di VM dengan <code>docker logs cp-agent</code>.</div></div>
 {% endif %}
@@ -31,7 +31,7 @@
 
 <section class="panel" id="p-route" role="tabpanel" aria-labelledby="t-route">
 <div class="panel-head"><h2>Route</h2>
-<button type="button" class="btn" data-open="d-url">Route ke alamat lain</button></div>
+<button type="button" class="btn" data-open="d-url">Tambah route manual</button></div>
 {% if node.routes %}
 <div class="scroll"><table class="cards">
 <thead><tr><th>Nama</th><th>Hostname dan tujuan</th><th>Status</th><th>DNS</th></tr></thead><tbody>
@@ -79,7 +79,7 @@
 <div id="p-setelan" role="tabpanel" aria-labelledby="t-setelan" class="stack">
 <section class="panel">
 <div class="panel-body"><form method="post" action="/ui/nodes/{{ node.id }}" class="fields">
-<div class="field"><label for="status">Izin node</label><select id="status" name="status">{% for v, t in [('approved','Disetujui: menerima route dan DNS'),('pending','Menunggu persetujuan'),('disabled','Dinonaktifkan: agent ditolak')] %}<option value="{{ v }}" {{ 'selected' if node.status == v }}>{{ t }}</option>{% endfor %}</select></div>
+<div class="field"><label for="status">Status</label><select id="status" name="status" aria-describedby="status-h">{% for v, t in [('approved','Disetujui: menerima route dan DNS'),('pending','Menunggu persetujuan'),('disabled','Dinonaktifkan: agent ditolak')] %}<option value="{{ v }}" {{ 'selected' if node.status == v }}>{{ t }}</option>{% endfor %}</select><p class="hint" id="status-h">Selama ada node yang dinonaktifkan, setiap node baru perlu disetujui.</p></div>
 <div class="field"><label for="ipi">IP internal</label>{% if node.host_ips %}<select id="ipi" name="internal_ip_override" aria-describedby="ipi-h">
 <option value="">Otomatis ({{ node.internal_ip or 'belum terdeteksi' }})</option>
 {% for i in node.host_ips %}<option value="{{ i.ip }}" {{ 'selected' if i.ip == node.internal_ip_override }}>{{ i.ip }}{% if i.iface %} ({{ i.iface }}){% endif %}</option>
@@ -106,7 +106,7 @@
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
 
 <dialog id="d-url" aria-labelledby="d-url-h"><form method="post" action="/ui/nodes/{{ node.id }}/routes" data-op>
-<header><h2 id="d-url-h">Route ke alamat lain</h2><p>Untuk layanan di luar Docker, misalnya aplikasi di server lain.</p></header>
+<header><h2 id="d-url-h">Tambah route manual</h2><p>Untuk layanan di luar Docker, misalnya aplikasi di server lain.</p></header>
 <div class="fields">
 <div class="field"><label for="u-name">Nama route</label><input type="text" id="u-name" name="name" required autofocus autocomplete="off" pattern="[A-Za-z0-9_\-]+" title="Huruf, angka, strip, atau garis bawah" placeholder="lis"></div>
 <div class="field"><label for="u-host">Hostname</label><input type="text" id="u-host" name="hostnames" required autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="lis.rs.local"><p class="hint">Pisahkan dengan koma bila lebih dari satu.</p></div>

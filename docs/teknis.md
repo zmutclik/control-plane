@@ -187,7 +187,7 @@ Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hany
 Memulihkan lewat web: login sebagai admin, buka menu **Cadangan**, lalu unggah file `.db.gz.enc` asli.
 - Semua data diganti isi cadangan tanpa menghentikan server. Config Traefik dan DNS langsung mengikuti.
 - `CP_SECRET_KEY` harus sama dengan saat cadangan dibuat. Untuk server baru, isi dulu kunci lama di `.env`.
-- Data sebelumnya disimpan sebagai `sebelum-impor-*.db.gz.enc` di folder data (5 terakhir). File itu bisa diimpor lagi.
+- Data sebelumnya disimpan sebagai `sebelum-impor-*.db.gz.enc` di folder data (5 terakhir). File itu bisa dipulihkan lagi.
 - Saat pindah server, matikan server lama dulu supaya keduanya tidak mengelola DNS yang sama.
 
 Memulihkan manual: buka cadangannya, hentikan server, lalu ganti file database (hapus juga `*.db-wal` dan `*.db-shm` yang lama).

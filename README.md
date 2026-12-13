@@ -76,7 +76,7 @@ Alamat otomatis didaftarkan ke Pi-hole bila Pi-hole sudah diatur. Bila juga ingi
 - **Publik**: bisa dibuka dari internet. Isi dulu IP publik di pengaturan node.
 
 Untuk keduanya, isi dulu `CP_CLOUDFLARE_API_TOKEN` di `.env`, lalu jalankan lagi `docker compose up -d`.
-Cara membuat tokennya ada di menu **Sertifikat** > **Cloudflare** > **Periksa**.
+Cara membuat tokennya ada di menu **Sertifikat** > **Cloudflare**.
 
 Alamat juga bisa ditulis sebagai label di Docker Compose. Lihat [label yang didukung](docs/teknis.md#label-yang-didukung).
 

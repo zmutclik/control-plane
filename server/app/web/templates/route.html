@@ -8,13 +8,13 @@
 
 <section class="panel"><ul class="log plain">{% for o in own_certs %}<li>{{ m.host_link(o.host, host_url(r, o.host)) }}
 {% if not r.tls %}<span class="mute">tanpa HTTPS</span>{% elif o.allowed %}<span class="mute">sertifikat</span> <a href="/ui/certificates/{{ o.cert.id }}">{{ o.cert.name }}</a> {{ m.status_cert(o.cert) }}
-{% elif o.cert %}<span class="st warn">Sertifikat belum dikirim ke node ini</span> <a href="/ui/certificates/{{ o.cert.id }}">Izinkan di {{ o.cert.name }}</a>
+{% elif o.cert %}<span class="st warn">Sertifikat belum dikirim ke node ini</span> <a href="/ui/certificates/{{ o.cert.id }}">Atur di {{ o.cert.name }}</a>
 {% elif r.cert_resolver %}<span class="mute">sertifikat otomatis lewat {{ r.cert_resolver }}</span>
 {% else %}<span class="st warn">Belum ada sertifikat, browser akan memberi peringatan</span> <a href="/ui/certificates">Tambah sertifikat</a>{% endif %}</li>
 {% else %}<li><code>{{ r.rule }}</code></li>{% endfor %}</ul></section>
 
 {% if r.source == 'label' %}<div class="note"><div>{% if r.overridden %}<b>Sudah diedit di server.</b> Label container tidak lagi berpengaruh.{% else %}Route ini dari label container. Setelah disimpan di sini, label diabaikan.{% endif %}</div>
-{% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" data-op data-confirm="Kembalikan ke nilai label?" data-detail="Pengaturan yang berasal dari label akan dipakai lagi saat agent melapor berikutnya." data-action="Kembalikan"><button class="btn small">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
+{% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" data-op data-confirm="Kembalikan ke nilai label?" data-detail="Editan di sini hilang dan route diaktifkan lagi." data-action="Kembalikan"><button class="btn small">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
 
 <form method="post" action="/ui/routes/{{ r.id }}" data-op class="stack" style="gap:20px">
 <section class="panel"><div class="panel-body"><div class="fields">
@@ -35,7 +35,7 @@
 <section class="panel"><div class="panel-head"><h2>DNS</h2></div><div class="panel-body"><div class="fields">
 <label class="check"><input type="checkbox" name="dns_internal" value="true" {{ 'checked' if r.dns_internal }}><span>Pi-hole (jaringan internal){% if not r.node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(r.node, cf_dns, r.cf_target) }}
-<label class="check" data-cf="private"><input type="checkbox" name="private_restrict" value="true" {{ 'checked' if r.private_restrict }}><span>Hanya terima pengunjung dari LAN dan Tailscale</span></label>
+<label class="check" data-cf="private"><input type="checkbox" name="private_restrict" value="true" {{ 'checked' if r.private_restrict }}><span>Hanya terima pengunjung dari LAN dan VPN</span></label>
 <div class="field" data-cf="public"><label for="px">Proxy Cloudflare (awan oranye)</label><select id="px" name="dns_proxied"><option value="" {{ 'selected' if r.dns_proxied is none }}>Ikuti pengaturan server</option><option value="true" {{ 'selected' if r.dns_proxied == true }}>Ya, lewat proxy</option><option value="false" {{ 'selected' if r.dns_proxied == false }}>Tidak, DNS saja</option></select></div>
 </div></div></section>
 
@@ -43,7 +43,7 @@
 <div class="two"><div class="field"><label for="ep">Entrypoint</label><input type="text" id="ep" name="entrypoints" value="{{ r.entrypoints|join(', ') }}" placeholder="websecure"><p class="hint">Pisahkan dengan koma.</p></div>
 <div class="field"><label for="mw">Middleware</label><input type="text" id="mw" name="middlewares" value="{{ r.middlewares|join(', ') }}"><p class="hint">Pisahkan dengan koma.</p></div></div>
 <label class="check"><input type="checkbox" name="tls" value="true" {{ 'checked' if r.tls }}><span>Pakai HTTPS (TLS)</span></label>
-<div class="two"><div class="field"><label for="cr">Cert resolver</label><input type="text" id="cr" name="cert_resolver" value="{{ r.cert_resolver }}" placeholder="letsencrypt"><p class="hint">Kosong berarti sertifikat bawaan Traefik.</p></div>
+<div class="two"><div class="field"><label for="cr">Cert resolver</label><input type="text" id="cr" name="cert_resolver" value="{{ r.cert_resolver }}" placeholder="letsencrypt"><p class="hint">Hanya dipakai bila tidak ada sertifikat yang cocok di menu Sertifikat.</p></div>
 <div class="field"><label for="pr">Prioritas</label><input type="text" id="pr" name="priority" inputmode="numeric" pattern="-?[0-9]+" title="Angka bulat" value="{{ r.priority if r.priority is not none else '' }}" placeholder="otomatis"><p class="hint">Angka lebih besar dicocokkan lebih dulu.</p></div></div>
 <div class="field" data-kind="container"><label for="sc">Protokol ke container</label><select id="sc" name="scheme">{% for sc in ['http','https','h2c'] %}<option {{ 'selected' if r.scheme == sc }}>{{ sc }}</option>{% endfor %}</select></div>
 <label class="check"><input type="checkbox" name="pass_host_header" value="true" {{ 'checked' if r.pass_host_header }}><span>Teruskan hostname asli ke aplikasi</span></label>
@@ -51,5 +51,5 @@
 <div class="savebar"><button class="btn primary">Simpan</button><a class="btn" href="/ui/nodes/{{ r.node_id }}#route">Batal</a>{% if r.source != 'label' %}<button class="btn danger" form="hapus">Hapus route</button>{% endif %}</div>
 </form>
 
-{% if r.source != 'label' %}<form id="hapus" method="post" action="/ui/routes/{{ r.id }}/delete" data-op data-confirm="Hapus route {{ r.name }}?" data-detail="Hostname ini berhenti melayani pengguna dan DNS-nya ikut dicabut." data-action="Hapus route"></form>{% endif %}
+{% if r.source != 'label' %}<form id="hapus" method="post" action="/ui/routes/{{ r.id }}/delete" data-op data-confirm="Hapus route {{ r.name }}?" data-detail="Hostname ini tidak bisa dibuka lagi. {{ dns_removal }}" data-action="Hapus route"></form>{% endif %}
 {% endblock %}

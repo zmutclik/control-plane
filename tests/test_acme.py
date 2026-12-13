@@ -181,13 +181,13 @@ def test_pages_show_token_and_dns_state(client, monkeypatch):
     report(client, register(client, "vm-a"), [container("app", {**APP, "control-plane.dns.public": "true"})])
     url = "/ui/certificates/cloudflare"
     page = client.get(url).text
-    assert "Terhubung" in page and "rs.id" in page and ">Menyala<" in page
+    assert "Terhubung" in page and "rs.id" in page and ">Aktif<" in page
     assert "Belum dibuat untuk app" in client.get("/ui/dns").text
 
     monkeypatch.setattr(get_settings(), "cloudflare_dns_sync", False)
     assert ">Mati<" in client.get(url).text
     page = client.get("/ui/dns").text
-    assert "DNS mati" in page and "Hubungkan Cloudflare" not in page
+    assert ">Mati<" in page and "Hubungkan Cloudflare" not in page
 
     monkeypatch.setattr(get_settings(), "cloudflare_api_token", "")
     page = client.get(url).text
