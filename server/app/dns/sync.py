@@ -8,23 +8,25 @@ Aturan aman:
   * Record buatan manual (tidak ada di tabel) TIDAK pernah diubah/dihapus,
     kecuali CP_DNS_ADOPT_EXISTING=true.
   * Satu hostname dimiliki satu node (tabel hostname_owners). Node lain tidak bisa merebutnya lewat label.
-  * Record milik control-plane yang tidak dipakai lagi dihapus bila CP_DNS_DELETE_STALE=true.
+  * Record milik control-plane yang tidak dipakai lagi dihapus bila CP_DNS_DELETE_STALE=true, setelah
+    CP_DNS_DELETE_DELAY detik, supaya container yang sedang dibuat ulang tidak kehilangan DNS-nya.
   * CP_DNS_DRY_RUN=true -> hanya mencatat rencana.
 """
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..labels import hosts_from_rule
-from ..models import DnsRecord, HostnameOwner, Node, Route
+from ..models import AuditLog, DnsRecord, HostnameOwner, Node, Route, utcnow
 from ..validate import is_hostname, is_ip
 from .base import DesiredRecord, DnsProvider
 
@@ -32,6 +34,9 @@ log = logging.getLogger(__name__)
 
 _trigger = threading.Event()
 _owner_lock = threading.Lock()  # worker dan tombol sync bisa berjalan bersamaan
+# (provider, hostname, tipe) -> sejak kapan record tidak dipakai. Sengaja tidak disimpan di database: setelah server
+# restart hitungannya mulai lagi, jadi tidak ada yang dihapus sebelum agent sempat melapor.
+_unused_since: dict[tuple[str, str, str], float] = {}
 
 
 def request_dns_sync() -> None:
@@ -45,6 +50,7 @@ class SyncResult:
     dry_run: bool = False
     actions: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    applied: set[str] = field(default_factory=set)  # bagian dari actions yang benar-benar mengubah provider
 
 
 last_result: SyncResult | None = None
@@ -197,8 +203,9 @@ def reconcile(
     pname = provider.name
     managed = {(m.name, m.type): m for m in db.scalars(select(DnsRecord).where(DnsRecord.provider == pname))}
 
-    def act(msg: str) -> None:
+    def act(msg: str) -> str:
         res.actions.append(f"[{pname}] {'(dry-run) ' if s.dns_dry_run else ''}{msg}")
+        return res.actions[-1]
 
     for key, d in sorted(desired.items()):
         try:
@@ -211,8 +218,9 @@ def reconcile(
                 if m is None and not s.dns_adopt_existing:
                     continue  # record manual yang kebetulan sama: jangan dicatat sebagai milik control-plane
                 if m is None:
-                    act(f"adopt {d.name} -> {d.content}")
+                    line = act(f"adopt {d.name} -> {d.content}")
                     if not s.dns_dry_run:
+                        res.applied.add(line)
                         db.add(DnsRecord(provider=pname, name=d.name, type=d.type, content=d.content,
                                          proxied=d.proxied, external_id=same[0].external_id))
                 elif not s.dns_dry_run:
@@ -223,14 +231,15 @@ def reconcile(
                 continue
             if existing:
                 target = next((e for e in existing if m and e.external_id == m.external_id), existing[0])
-                act(f"update {d.name}: {target.content} -> {d.content}")
+                line = act(f"update {d.name}: {target.content} -> {d.content}")
                 if not s.dns_dry_run:
                     ext = provider.update(target, d)
             else:
-                act(f"create {d.name} -> {d.content}{' (proxied)' if d.proxied else ''}")
+                line = act(f"create {d.name} -> {d.content}{' (proxied)' if d.proxied else ''}")
                 if not s.dns_dry_run:
                     ext = provider.create(d)
             if not s.dns_dry_run:
+                res.applied.add(line)
                 if m is None:
                     db.add(DnsRecord(provider=pname, name=d.name, type=d.type, content=d.content,
                                      proxied=d.proxied, external_id=ext))
@@ -242,17 +251,28 @@ def reconcile(
 
     if not s.dns_delete_stale:
         return
+    names = {name for name, _ in desired}
     for key, m in sorted(managed.items()):
+        timer = (pname, *key)
         if key in desired:
+            _unused_since.pop(timer, None)
+            continue
+        now = time.monotonic()
+        unused = now - _unused_since.setdefault(timer, now)
+        # Hostname yang masih dipakai dengan tipe record lain tidak perlu ditunggu: record lamanya sudah salah alamat
+        if unused < s.dns_delete_delay and m.name not in names:
+            act(f"tunda hapus {m.name} ({m.content}): tidak dipakai, dihapus setelah {s.dns_delete_delay} detik")
             continue
         try:
-            act(f"delete {m.name} ({m.content})")
+            line = act(f"delete {m.name} ({m.content})")
             if s.dns_dry_run:
                 continue
             for e in provider.get(m.name, m.type):
                 if e.external_id == m.external_id or e.content == m.content:
                     provider.delete(e)
             db.delete(m)
+            res.applied.add(line)
+            _unused_since.pop(timer, None)
         except Exception as e:
             res.errors.append(f"[{pname}] delete {m.name}: {e}")
             log.exception("DNS delete %s gagal", m.name)
@@ -278,18 +298,29 @@ def run_sync(
             except Exception as e:
                 res.errors.append(f"[{p.name}] {e}")
                 log.exception("provider %s gagal", p.name)
-        if res.actions or res.errors:
+        # Rencana, SKIP, dan error yang sama berulang di setiap sync, jadi cukup dicatat saat pertama muncul
+        seen = {*last_result.actions, *last_result.errors} if last_result else set()
+        news = [x for x in res.actions + res.errors if x in res.applied or x not in seen]
+        if news:
             from ..inventory import audit
-            audit(db, "dns-sync", "dns.sync", "\n".join(res.actions + res.errors))
+            audit(db, "dns-sync", "dns.sync", "\n".join(news))
         db.commit()
     finally:
         if own:
             for p in providers:
                 p.close()
-    for line in res.actions:
+    for line in news:
         log.info(line)
     last_result = res
     return res
+
+
+def prune_audit(db: Session, s: Settings | None = None) -> None:
+    """Hapus riwayat yang lebih tua dari CP_AUDIT_KEEP_DAYS."""
+    days = (s or get_settings()).audit_keep_days
+    if days > 0:
+        db.execute(delete(AuditLog).where(AuditLog.at < utcnow() - timedelta(days=days)))
+        db.commit()
 
 
 class DnsSyncWorker(threading.Thread):
@@ -310,6 +341,7 @@ class DnsSyncWorker(threading.Thread):
             try:
                 with self.session_factory() as db:
                     run_sync(db)
+                    prune_audit(db)
             except Exception:
                 log.exception("DNS sync gagal")
 

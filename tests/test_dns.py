@@ -1,11 +1,14 @@
+from datetime import timedelta
+
 import httpx
 
 from app.config import Settings
 from app.dns.base import DesiredRecord, ProviderRecord
 from app.dns.cloudflare import CloudflareProvider
 from app.dns.pihole import PiholeProvider
-from app.dns.sync import run_sync
-from app.models import DnsRecord
+from app.dns import sync as dns_sync
+from app.dns.sync import prune_audit, run_sync
+from app.models import AuditLog, DnsRecord, utcnow
 from conftest import ADMIN, container, register, report
 
 
@@ -72,7 +75,7 @@ def test_sync_creates_updates_deletes(client, db):
 
     # container hilang -> record milik control-plane dihapus, record manual tetap
     report(client, token, [])
-    run_sync(db, s, [pi, cf])
+    run_sync(db, Settings(dns_delete_delay=0), [pi, cf])
     assert [r.name for r in pi.records.values()] == ["manual.rs.local"]
     assert cf.records == {}
 
@@ -92,6 +95,71 @@ def test_dry_run_changes_nothing(client, db):
     res = run_sync(db, Settings(dns_dry_run=True), [pi])
     assert res.actions and all("(dry-run)" in a for a in res.actions)
     assert pi.records == {} and db.query(DnsRecord).count() == 0
+
+
+def _dns_audit(db):
+    return [a.detail for a in db.query(AuditLog).filter_by(action="dns.sync").order_by(AuditLog.id)]
+
+
+def test_recreated_container_keeps_dns(client, db, monkeypatch):
+    """docker compose down lalu up: record tidak boleh sempat hilang."""
+    now = [1000.0]
+    monkeypatch.setattr(dns_sync.time, "monotonic", lambda: now[0])
+    token, pi = register(client), FakeProvider("pihole")
+    app = [container("app", {"control-plane.host": "app.rs.local"})]
+    s = Settings(dns_delete_delay=600)
+
+    def sync(containers, after):
+        now[0] += after
+        report(client, token, containers)
+        return run_sync(db, s, [pi])
+
+    sync(app, 0)
+    assert "tunda hapus app.rs.local" in sync([], 0).actions[0]
+    sync([], 599)
+    assert list(pi.records) == ["id1"]
+    assert sync(app, 10).actions == []  # kembali dipakai, hitungannya ikut dibatalkan
+    sync([], 0)
+    sync([], 599)
+    assert list(pi.records) == ["id1"]
+    assert sync([], 1).applied == {"[pihole] delete app.rs.local (10.0.0.11)"}
+    assert pi.records == {} and db.query(DnsRecord).count() == 0
+
+
+def test_repeated_results_logged_once(client, db):
+    token, pi = register(client), FakeProvider("pihole")
+    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    for _ in range(3):
+        run_sync(db, Settings(dns_dry_run=True), [pi])
+    assert len(_dns_audit(db)) == 1
+
+    pi.create(DesiredRecord("app.rs.local", "10.1.1.1"))
+    for _ in range(3):
+        run_sync(db, Settings(), [pi])
+    assert len(_dns_audit(db)) == 2 and "SKIP" in _dns_audit(db)[1]
+
+    # gagal terus: rencana dan error-nya dicatat sekali
+    pi.records.clear()
+    create, pi.create = pi.create, lambda rec: 1 / 0
+    for _ in range(3):
+        run_sync(db, Settings(), [pi])
+    assert len(_dns_audit(db)) == 3
+
+    # perubahan nyata selalu dicatat, walaupun sama persis dengan sebelumnya
+    pi.create = create
+    for _ in range(2):
+        run_sync(db, Settings(), [pi])
+        pi.records.clear()
+    assert len(_dns_audit(db)) == 5
+
+
+def test_old_audit_is_pruned(db):
+    db.add_all([AuditLog(actor="x", action=f"umur-{d}", at=utcnow() - timedelta(days=d)) for d in (1, 400)])
+    db.commit()
+    prune_audit(db, Settings(audit_keep_days=0))
+    assert db.query(AuditLog).count() == 2
+    prune_audit(db, Settings(audit_keep_days=365))
+    assert [a.action for a in db.query(AuditLog)] == ["umur-1"]
 
 
 # ---------- provider HTTP (API tiruan) ----------

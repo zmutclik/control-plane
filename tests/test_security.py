@@ -18,7 +18,7 @@ from cp_agent.main import Agent, AgentConfig
 
 OPERATOR = ("operator", "secret-op")
 HOST = "simrs.rsud.id"
-S = Settings()
+S = Settings(dns_delete_delay=0)
 
 
 def labels(host=HOST, public=True):
