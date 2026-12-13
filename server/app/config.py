@@ -7,8 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CP_", env_file=".env", extra="ignore")
 
-    # Database: SQLite untuk lab, PostgreSQL untuk produksi
-    # contoh: postgresql+psycopg://cp:pass@db:5432/control_plane
+    # Database: SQLite (bawaan). PostgreSQL eksternal tetap bisa, contoh: postgresql+psycopg://cp:pass@db:5432/control_plane
     database_url: str = "sqlite:///./data/control-plane.db"
 
     # Login UI & Admin API: dua akun tetap, "admin" dan "operator". Hanya password-nya yang diatur di sini.
