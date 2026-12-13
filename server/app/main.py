@@ -16,6 +16,7 @@ from .config import get_settings
 from .db import SessionLocal, init_db
 from .dns.sync import DnsSyncWorker
 from .models import AppSetting, Certificate
+from .telegram import TelegramBot
 from .web import login
 from .web import routes as web
 
@@ -41,7 +42,12 @@ async def lifespan(_: FastAPI):
     worker.start()
     acme = AcmeWorker(SessionLocal)
     acme.start()
+    bot = TelegramBot(SessionLocal, s) if s.telegram_bot_token and s.telegram_chat_id else None
+    if bot:
+        bot.start()
     yield
+    if bot:
+        bot.stop()
     acme.stop()
     worker.stop()
 

@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     pihole_password: str = ""            # password web / app password
     pihole_verify_tls: bool = True
 
+    # ---------- Telegram ----------
+    telegram_bot_token: str = ""         # dari @BotFather; kosong = bot dimatikan
+    telegram_chat_id: str = ""           # chat yang dilayani, pisahkan dengan koma
+    backup_interval_days: int = 7        # kirim cadangan tiap N hari; 0 = hanya saat diminta
+
 
 @lru_cache
 def get_settings() -> Settings:
