@@ -3,14 +3,15 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
 from . import __version__, installer
 from .acme_worker import AcmeWorker
 from .api import admin, agent
-from .auth import ensure_session_key
+from .auth import ensure_session_key, require_login
 from .certs import decrypt_key
 from .config import get_settings, require_own_secrets
 from .db import SessionLocal, init_db
@@ -50,7 +51,8 @@ async def lifespan(_: FastAPI):
     worker.stop()
 
 
-app = FastAPI(title="control-plane", version=__version__, lifespan=lifespan)
+app = FastAPI(title="control-plane", version=__version__, lifespan=lifespan,
+              openapi_url=None, docs_url=None, redoc_url=None)  # bawaannya terbuka untuk umum, diganti di bawah
 app.include_router(agent.router)
 app.include_router(admin.router)
 app.include_router(installer.router)
@@ -62,3 +64,13 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "web" / "stat
 @app.get("/healthz", include_in_schema=False)
 def healthz():
     return {"status": "ok", "version": __version__}
+
+
+@app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(require_login)])
+def openapi_schema():
+    return app.openapi()
+
+
+@app.get("/docs", include_in_schema=False, dependencies=[Depends(require_login)])
+def api_docs():
+    return get_swagger_ui_html(openapi_url="/openapi.json", title="control-plane API")

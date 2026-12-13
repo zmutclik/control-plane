@@ -270,3 +270,14 @@ def test_ip_override_validated(client):
     r = client.post("/ui/nodes/1", data={"status": "approved", "public_ip_override": " 203.0.113.5 "}, follow_redirects=False)
     assert "ok=node" in r.headers["location"]
     assert client.get("/api/nodes", auth=ADMIN).json()[0]["public_ip_override"] == "203.0.113.5"
+
+
+def test_api_docs_need_login(anon):
+    for path in ("/docs", "/openapi.json"):
+        r = anon.get(path, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == f"/login?next={path}"
+    assert anon.get("/redoc", follow_redirects=False).status_code == 404
+
+    anon.post("/login", data={"username": OPERATOR[0], "password": OPERATOR[1]})
+    assert "/openapi.json" in anon.get("/docs").text
+    assert "/api/routes" in anon.get("/openapi.json").json()["paths"]

@@ -231,7 +231,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 
 ## API
 
-Dokumentasi interaktif tersedia di `http://<server>:8000/docs`. Contoh:
+Dokumentasi interaktif tersedia di `http://<server>:8000/docs` setelah login ke UI. Contoh:
 
 ```bash
 # expose container tanpa label
