@@ -8,10 +8,11 @@ import httpx
 import pytest
 from conftest import container, register, report
 
-from app import app_settings, backup
+from app import app_settings, backup, telegram
 from app.config import Settings, get_settings
 from app.db import SessionLocal
-from app.models import Node, utcnow
+from app.dns import sync as dns_sync
+from app.models import AcmeOrder, Node, utcnow
 from app.telegram import _LAST_BACKUP, TelegramBot
 
 TOKEN = "123:RAHASIA"
@@ -157,3 +158,104 @@ def test_token_never_logged(client, bot, caplog, monkeypatch):
     with caplog.at_level(logging.INFO):
         bot.run()
     assert "ConnectError" in caplog.text and "RAHASIA" not in caplog.text
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Jam bot yang bisa dimajukan. Hasil sync DNS dikosongkan, seperti server yang baru jalan."""
+    now = [1000.0]
+    monkeypatch.setattr(telegram.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(dns_sync, "last_result", None)
+    return now
+
+
+def wait_alerts(bot, clock):
+    bot.send_alerts()
+    clock[0] += 121
+    bot.send_alerts()
+
+
+def set_seen(db, hours, node_id=1):
+    db.get(Node, node_id).last_seen = utcnow() - timedelta(hours=hours)
+    db.commit()
+
+
+def test_alert_node_offline_once_and_recovery(client, db, bot, tg, clock):
+    report(client, register(client, "vm-a"), [])
+    wait_alerts(bot, clock)
+    set_seen(db, 2)
+    bot.send_alerts()
+    clock[0] += 60
+    bot.send_alerts()
+    assert tg.texts() == []  # belum cukup lama
+    clock[0] += 61
+    bot.send_alerts()
+    assert tg.texts() == ["⚠️ Node vm-a offline, lapor terakhir 2 jam lalu"] * 2  # dua chat
+
+    restarted = TelegramBot(SessionLocal, Settings(telegram_bot_token=TOKEN, telegram_chat_id="42"), bot.http)
+    wait_alerts(restarted, clock)
+    assert len(tg.texts()) == 2  # tidak terulang setelah restart
+    set_seen(db, 0)
+    restarted.send_alerts()
+    restarted.send_alerts()
+    assert tg.texts()[2:] == ["✅ Node vm-a sudah normal lagi"]
+
+
+def test_short_outage_is_silent(client, db, bot, tg, clock):
+    report(client, register(client), [])
+    for hours in (2, 0, 2):  # hitungan diulang dari awal setelah node kembali
+        set_seen(db, hours)
+        bot.send_alerts()
+        clock[0] += 90
+    assert tg.texts() == []
+
+
+def test_disabled_node_is_forgotten_silently(client, db, bot, tg, clock):
+    report(client, register(client), [])
+    set_seen(db, 2)
+    wait_alerts(bot, clock)
+    db.get(Node, 1).status = "disabled"
+    db.commit()
+    wait_alerts(bot, clock)
+    assert len(tg.texts()) == 2
+
+
+def test_alert_dns_per_provider(client, bot, tg, clock, monkeypatch):
+    bad = dns_sync.SyncResult(dry_run=False)
+    bad.errors = ["[pihole] a.rs.local: timeout"]
+    monkeypatch.setattr(dns_sync, "last_result", bad)
+    wait_alerts(bot, clock)
+    assert tg.texts()[0] == "⚠️ Sync DNS Pi-hole gagal:\n[pihole] a.rs.local: timeout"
+    monkeypatch.setattr(dns_sync, "last_result", None)  # server restart, sync pertama belum jalan
+    wait_alerts(bot, clock)
+    assert len(tg.texts()) == 2
+    monkeypatch.setattr(dns_sync, "last_result", dns_sync.SyncResult(dry_run=False))
+    bot.send_alerts()
+    assert tg.texts()[2] == "✅ Sync DNS Pi-hole sudah normal lagi"
+
+
+def test_alert_certificate_stays_while_retrying(client, db, bot, tg, clock):
+    order = AcmeOrder(domains=["*.rs.id"], status="error", failures=1, last_error="ditolak")
+    db.add(order)
+    db.commit()
+    wait_alerts(bot, clock)
+    assert tg.texts()[0] == "⚠️ Sertifikat *.rs.id gagal diminta: ditolak"
+    order.status = "running"
+    db.commit()
+    bot.send_alerts()
+    assert len(tg.texts()) == 2
+    order.status, order.failures = "issued", 0
+    db.commit()
+    bot.send_alerts()
+    assert tg.texts()[2] == "✅ Sertifikat *.rs.id sudah normal lagi"
+
+
+def test_unsent_alert_is_retried(client, db, bot, tg, clock):
+    report(client, register(client), [])
+    set_seen(db, 2)
+    tg.fail = {"sendMessage"}
+    wait_alerts(bot, clock)
+    tg.fail, tg.calls = set(), []
+    bot.send_alerts()
+    bot.send_alerts()
+    assert len(tg.texts()) == 2

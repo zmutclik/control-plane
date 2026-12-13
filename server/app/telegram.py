@@ -1,9 +1,10 @@
-"""Bot Telegram: cek kondisi dan kirim cadangan database. Hanya melayani chat di CP_TELEGRAM_CHAT_ID.
+"""Bot Telegram: cek kondisi, peringatan otomatis, dan cadangan database. Hanya melayani chat di CP_TELEGRAM_CHAT_ID.
 
 Bot mengambil pesan sendiri (long-poll), jadi server tidak perlu bisa diakses dari internet.
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -19,11 +20,13 @@ from .backup import BackupError, create_backup
 from .config import Settings
 from .dns import sync as dns_sync
 from .inventory import audit
-from .models import Node, utcnow
+from .models import AcmeOrder, Node, utcnow
 
 log = logging.getLogger(__name__)
 _LAST_BACKUP = "telegram_last_backup"
 _RETRY = 3600  # detik, jeda setelah cadangan terjadwal gagal
+_ALERTS = "telegram_alerts"  # masalah yang sudah dikabarkan, disimpan supaya tidak terkirim ulang saat server restart
+_ALERT_AFTER = 120  # detik masalah harus bertahan sebelum dikabarkan, supaya restart singkat tidak memicu pesan
 COMMANDS = {
     "status": "Ringkasan server, node, DNS, dan sertifikat",
     "node": "Daftar node dan route yang bermasalah",
@@ -88,6 +91,24 @@ def node_text(db: Session) -> str:
     return "\n\n".join(out) or "Belum ada node."
 
 
+def conditions(db: Session) -> dict[str, tuple[str, str]]:
+    """Semua yang dipantau: kunci -> (nama, masalah). Masalah kosong = baik."""
+    from .web.routes import _online
+
+    out = {}
+    for n in db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)):
+        out[f"node:{n.id}"] = (f"Node {n.name}", "" if _online(n) else f"offline, lapor terakhir {_ago(n.last_seen)}")
+    # Yang dilihat jumlah gagalnya, karena status berganti ke "running" setiap kali dicoba lagi
+    for o in db.scalars(select(AcmeOrder).order_by(AcmeOrder.id)):
+        out[f"cert:{o.id}"] = (f"Sertifikat {', '.join(o.domains)}", f"gagal diminta: {o.last_error[:500]}" if o.failures else "")
+    if (last := dns_sync.last_result) is not None:
+        for provider, label in (("cloudflare", "Cloudflare"), ("pihole", "Pi-hole")):
+            errors = [e for e in last.errors if e.startswith(f"[{provider}]")]
+            more = f"\n(dan {len(errors) - 3} lainnya)" if len(errors) > 3 else ""
+            out[f"dns:{provider}"] = (f"Sync DNS {label}", "gagal:\n" + "\n".join(e[:300] for e in errors[:3]) + more if errors else "")
+    return out
+
+
 class TelegramBot(threading.Thread):
     def __init__(self, session_factory: Callable[[], Session], s: Settings, client: httpx.Client | None = None):
         super().__init__(daemon=True, name="telegram")
@@ -99,6 +120,7 @@ class TelegramBot(threading.Thread):
         self._halt = threading.Event()
         self._offset = 0
         self._retry_at = 0.0
+        self._bad_since: dict[str, float] = {}
 
     # ---------- API Telegram ----------
     def _call(self, method: str, **kw):
@@ -149,6 +171,43 @@ class TelegramBot(threading.Thread):
         else:
             self._retry_at = 0.0
 
+    # ---------- peringatan ----------
+    def send_alerts(self) -> None:
+        """Kabarkan masalah baru dan yang sudah pulih, masing-masing sekali."""
+        with self.session_factory() as db:
+            known: dict[str, str] = json.loads(app_settings.get(db, _ALERTS, "{}"))
+            now = conditions(db)
+        # Node atau sertifikat yang dihapus bukan "pulih", jadi dilupakan tanpa pesan.
+        # DNS tidak ada di daftar hanya selama sync pertama setelah restart belum selesai.
+        new = {k: v for k, v in known.items() if k in now or k.startswith("dns:")}
+        self._bad_since = {k: t for k, t in self._bad_since.items() if now.get(k, ("", ""))[1]}
+        lines = []
+        for key, (label, problem) in now.items():
+            if problem and key not in known:
+                if time.monotonic() - self._bad_since.setdefault(key, time.monotonic()) >= _ALERT_AFTER:
+                    new[key] = label
+                    lines.append(f"⚠️ {label} {problem}")
+            elif not problem and key in known:
+                del new[key]
+                lines.append(f"✅ {label} sudah normal lagi")
+        if lines and not self._broadcast("\n\n".join(lines)):
+            return  # belum dicatat, jadi dicoba lagi pada putaran berikutnya
+        if new != known:
+            with self.session_factory() as db:
+                app_settings.put(db, _ALERTS, json.dumps(new))
+                db.commit()
+
+    def _broadcast(self, text: str) -> bool:
+        """True bila minimal satu chat menerima, supaya chat yang rusak tidak membuat pesan terkirim ulang terus."""
+        sent = False
+        for chat in self.chats:
+            try:
+                self.send(chat, text)
+                sent = True
+            except TelegramError as e:
+                log.warning("peringatan tidak terkirim ke chat %s: %s", chat, e)
+        return sent
+
     # ---------- perintah ----------
     def handle(self, update: dict) -> None:
         msg = update.get("message") or {}
@@ -187,6 +246,7 @@ class TelegramBot(threading.Thread):
                     self._call("setMyCommands", json={"commands": [
                         {"command": k, "description": v} for k, v in COMMANDS.items()]})
                     menu = True
+                self.send_alerts()
                 self.backup_if_due()
                 self.poll()
             except Exception as e:

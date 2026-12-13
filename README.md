@@ -170,6 +170,9 @@ UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu 
 | `/node` | Daftar node dan route yang bermasalah |
 | `/backup` | Kirim cadangan database sekarang |
 
+Bot juga mengabari sendiri bila node offline, sync DNS gagal, atau sertifikat Let's Encrypt gagal diminta atau
+diperpanjang. Pesan dikirim sekali setelah masalahnya bertahan sekitar 2 menit, lalu sekali lagi saat sudah normal.
+
 Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hanya untuk SQLite. File dienkripsi dengan
 `CP_SECRET_KEY`, jadi **simpan kunci itu di tempat lain**: tanpa kunci itu cadangan tidak bisa dibuka.
 
@@ -255,7 +258,7 @@ server/app/
   acme_worker.py   permintaan + perpanjangan otomatis
   app_settings.py  pengaturan dari UI (token Cloudflare, terenkripsi)
   backup.py        cadangan SQLite terenkripsi
-  telegram.py      bot Telegram (status, node, cadangan)
+  telegram.py      bot Telegram (status, node, peringatan, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru
   traefik.py       builder dynamic config per node
   inventory.py     terima laporan agent, sinkron route label
@@ -274,5 +277,4 @@ tests/             pytest (unit + end-to-end agent ↔ server)
 - Login OIDC (Keycloak)
 - Migrasi database dengan Alembic
 - Metrics Prometheus (status node, hasil DNS sync)
-- Alert bila node offline (Telegram/WhatsApp)
 - Dukungan TCP/UDP router dan load balancing satu route ke beberapa node
