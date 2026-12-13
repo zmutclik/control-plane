@@ -252,9 +252,13 @@ curl -u admin:PASS -X POST http://cp:8000/api/dns/sync     # sync DNS sekarang
 ## Development
 
 ```bash
-uv venv && uv pip install -r server/requirements.txt -r agent/requirements.txt pytest
+uv venv --python 3.12 && uv pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
+
+Versi dependensi dikunci di `requirements*.txt`, jangan diedit langsung. Untuk menambah paket, ubah file `.in` lalu
+jalankan `./kunci.sh`. Untuk menaikkan versi: `./kunci.sh --upgrade` (atau `-P fastapi` untuk satu paket), lalu
+jalankan test.
 
 Struktur:
 ```
