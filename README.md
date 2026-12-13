@@ -141,3 +141,7 @@ isi dulu `CP_SECRET_KEY` dengan kunci yang lama. Matikan server lama sebelum pin
 ## Dokumen lain
 
 [Catatan teknis](docs/teknis.md) memuat cara kerja, semua pengaturan, API, dan panduan untuk developer.
+
+## Lisensi
+
+[MIT](LICENSE). Bebas dipakai, diubah, dan dibagikan, asalkan keterangan hak ciptanya disertakan. Tanpa jaminan.
