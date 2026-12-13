@@ -1,0 +1,3 @@
+-r server/requirements.in
+-r agent/requirements.in
+pytest
