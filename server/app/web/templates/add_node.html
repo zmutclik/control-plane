@@ -5,12 +5,12 @@
 <ol class="steps">
 <li class="stack"><h2>Jalankan di VM baru</h2><p>Port 80 dan 443 VM harus kosong. Docker dipasang otomatis bila belum ada.</p>
 <div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
-<p class="mute">Skrip akan meminta token, yaitu isi <code>CP_ENROLL_TOKEN</code> pada pengaturan server.</p></li>
+<p class="mute">Skrip akan meminta token, yaitu isi <code>CP_ENROLL_TOKEN</code> pada pengaturan server, lalu folder pemasangan. Tekan Enter untuk memakai <code>/opt/control-plane-node</code>.</p></li>
 <li class="stack"><h2>Periksa</h2><p>Node muncul di <a href="/">daftar node</a> dalam beberapa detik.{% if not s.auto_approve %} Setujui node itu.{% endif %} Bila tidak, lihat log agent:</p>
 <div class="copy"><pre tabindex="0">docker logs cp-agent</pre><button type="button" class="btn small" data-copy>Salin</button></div></li>
 </ol>
 <h2>Nama node dan pembaruan</h2>
 <p>Nama node mengikuti hostname VM dan harus berbeda di tiap VM, karena nama yang sama mengambil alih node lama. Untuk menentukan sendiri:</p>
 <div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo CP_NODE_NAME=vm-b sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
-<p class="mute">Untuk memperbarui agent, jalankan lagi perintah pertama. Pengaturan lama tetap dipakai.</p>
+<p class="mute">Untuk memperbarui agent, jalankan lagi perintah pertama. Pengaturan dan folder lama tetap dipakai. Untuk memindahkan folder, tambahkan <code>CP_INSTALL_DIR=/folder/baru</code> setelah <code>sudo</code>.</p>
 {% endblock %}
