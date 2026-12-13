@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Mengenkripsi private key sertifikat di database. Kosong = disimpan tanpa enkripsi.
     secret_key: str = ""
 
+    # Riwayat yang lebih tua dari N hari dihapus; 0 = disimpan selamanya
+    audit_keep_days: int = 365
+
     # Agent dianggap offline bila tidak lapor selama N detik
     node_offline_after: int = 60
 
@@ -34,6 +37,7 @@ class Settings(BaseSettings):
     dns_sync_interval: int = 60          # detik
     dns_dry_run: bool = False            # True = hanya log rencana, tidak mengubah apa pun
     dns_delete_stale: bool = True        # hapus record milik control-plane yang tidak dipakai lagi
+    dns_delete_delay: int = 600          # tunggu N detik sebelum menghapus, supaya container yang dibuat ulang aman
     dns_adopt_existing: bool = False     # ambil alih record yang sudah ada (dibuat manual)
 
     # IP pengunjung yang boleh membuka route Private (LAN, Tailscale, IPv6 lokal)

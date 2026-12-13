@@ -207,6 +207,8 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_DNS_SYNC_INTERVAL` | `60` | Detik (sync juga langsung jalan saat config berubah) |
 | `CP_DNS_DRY_RUN` | `false` | Hanya catat rencana |
 | `CP_DNS_DELETE_STALE` | `true` | Hapus record milik control-plane yang tak dipakai |
+| `CP_DNS_DELETE_DELAY` | `600` | Detik menunggu sebelum menghapus, supaya container yang dibuat ulang tidak kehilangan DNS. `0` = langsung |
+| `CP_AUDIT_KEEP_DAYS` | `365` | Riwayat yang lebih tua dihapus. `0` = disimpan selamanya |
 | `CP_DNS_ADOPT_EXISTING` | `false` | Ambil alih record manual yang bentrok |
 | `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit |
 | `CP_ACME_DIRECTORY` | Let's Encrypt produksi | Ganti ke URL staging untuk percobaan |

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import auth  # noqa: E402
 from app.db import Base, engine, SessionLocal  # noqa: E402
+from app.dns import sync as dns_sync  # noqa: E402
 from app.main import app  # noqa: E402
 
 ADMIN = ("admin", "secret")
@@ -27,6 +28,8 @@ def fresh_db():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     auth._failures.clear()
+    dns_sync._unused_since.clear()
+    dns_sync.last_result = None
     yield
 
 
