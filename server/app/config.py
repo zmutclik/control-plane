@@ -11,9 +11,9 @@ class Settings(BaseSettings):
     # contoh: postgresql+psycopg://cp:pass@db:5432/control_plane
     database_url: str = "sqlite:///./data/control-plane.db"
 
-    # Login admin (Web UI + Admin API, HTTP Basic)
-    admin_user: str = "admin"
+    # Login UI & Admin API: dua akun tetap, "admin" dan "operator". Hanya password-nya yang diatur di sini.
     admin_password: str = "change-me"
+    operator_password: str = ""  # kosong = akun operator dimatikan
 
     # Token pendaftaran agent: satu token yang sama dipasang di semua agent.
     enroll_token: str = "change-me-enroll"

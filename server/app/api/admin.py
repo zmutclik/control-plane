@@ -1,8 +1,9 @@
-"""Admin API (HTTP Basic). Dokumentasi interaktif: /docs"""
+"""Admin API (HTTP Basic atau sesi login UI). Dokumentasi interaktif: /docs"""
 from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..auth import require_admin, require_login
 from ..cert_ops import delete_certificate, save_certificate
 from ..certs import CertError
 from ..db import get_db
@@ -14,7 +15,6 @@ from ..schemas import (
     CertificateIn, CertificateOut, ContainerOut, DnsRecordOut, MiddlewareIn, MiddlewareOut, NodeOut, NodePatch,
     RouteCreate, RouteOut, RoutePatch, SyncOut,
 )
-from ..security import require_admin
 from ..traefik import redact_config
 
 router = APIRouter(prefix="/api", tags=["admin"])
@@ -36,7 +36,7 @@ def _route(db: Session, route_id: int) -> Route:
 
 # ---------- nodes ----------
 @router.get("/nodes", response_model=list[NodeOut])
-def list_nodes(db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def list_nodes(db: Session = Depends(get_db), _: str = Depends(require_login)):
     return list(db.scalars(select(Node).order_by(Node.name)))
 
 
@@ -63,12 +63,12 @@ def delete_node(node_id: int, db: Session = Depends(get_db), user: str = Depends
 
 
 @router.get("/nodes/{node_id}/config")
-def preview_config(node_id: int, db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def preview_config(node_id: int, db: Session = Depends(get_db), _: str = Depends(require_login)):
     return redact_config(node_config(db, _node(db, node_id)))
 
 
 @router.get("/containers", response_model=list[ContainerOut])
-def list_containers(node_id: int | None = None, db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def list_containers(node_id: int | None = None, db: Session = Depends(get_db), _: str = Depends(require_login)):
     q = select(Container).order_by(Container.node_id, Container.name)
     if node_id is not None:
         q = q.where(Container.node_id == node_id)
@@ -77,7 +77,7 @@ def list_containers(node_id: int | None = None, db: Session = Depends(get_db), _
 
 # ---------- routes ----------
 @router.get("/routes", response_model=list[RouteOut])
-def list_routes(node_id: int | None = None, db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def list_routes(node_id: int | None = None, db: Session = Depends(get_db), _: str = Depends(require_login)):
     q = select(Route).order_by(Route.node_id, Route.name)
     if node_id is not None:
         q = q.where(Route.node_id == node_id)
@@ -85,29 +85,29 @@ def list_routes(node_id: int | None = None, db: Session = Depends(get_db), _: st
 
 
 @router.post("/routes", response_model=RouteOut, status_code=201)
-def add_route(body: RouteCreate, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+def add_route(body: RouteCreate, db: Session = Depends(get_db), user: str = Depends(require_login)):
     return create_route(db, body, user)
 
 
 @router.patch("/routes/{route_id}", response_model=RouteOut)
-def edit_route(route_id: int, body: RoutePatch, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+def edit_route(route_id: int, body: RoutePatch, db: Session = Depends(get_db), user: str = Depends(require_login)):
     return patch_route(db, _route(db, route_id), body, user)
 
 
 @router.delete("/routes/{route_id}")
-def remove_route(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+def remove_route(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_login)):
     return {"result": delete_route(db, _route(db, route_id), user)}
 
 
 @router.post("/routes/{route_id}/reset")
-def reset_label_route(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+def reset_label_route(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_login)):
     reset_route(db, _route(db, route_id), user)
     return {"result": "reset"}
 
 
 # ---------- middlewares (global) ----------
 @router.get("/middlewares", response_model=list[MiddlewareOut])
-def list_middlewares(db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def list_middlewares(db: Session = Depends(get_db), _: str = Depends(require_login)):
     return list(db.scalars(select(Middleware).order_by(Middleware.name)))
 
 
@@ -140,7 +140,7 @@ def delete_middleware(name: str, db: Session = Depends(get_db), user: str = Depe
 
 # ---------- sertifikat milik sendiri ----------
 @router.get("/certificates", response_model=list[CertificateOut])
-def list_certificates(db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def list_certificates(db: Session = Depends(get_db), _: str = Depends(require_login)):
     return list(db.scalars(select(Certificate).order_by(Certificate.name)))
 
 
@@ -169,17 +169,17 @@ def remove_certificate(name: str, db: Session = Depends(get_db), user: str = Dep
 
 # ---------- DNS ----------
 @router.get("/dns/records", response_model=list[DnsRecordOut])
-def list_dns(db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def list_dns(db: Session = Depends(get_db), _: str = Depends(require_login)):
     return list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
 
 
 @router.post("/dns/sync", response_model=SyncOut)
-def sync_dns_now(db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def sync_dns_now(db: Session = Depends(get_db), _: str = Depends(require_login)):
     res = run_sync(db)
     return SyncOut(dry_run=res.dry_run, actions=res.actions, errors=res.errors)
 
 
 @router.get("/audit")
-def list_audit(limit: int = 100, db: Session = Depends(get_db), _: str = Depends(require_admin)):
+def list_audit(limit: int = 100, db: Session = Depends(get_db), _: str = Depends(require_login)):
     rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 1000)))
     return [{"at": r.at, "actor": r.actor, "action": r.action, "detail": r.detail} for r in rows]

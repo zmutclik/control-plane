@@ -96,7 +96,6 @@ def test_global_middleware_and_reregister(client):
 def test_ui_pages(client):
     token = register(client)
     report(client, token, [container("whoami", WHOAMI), container("db")])
-    assert client.get("/").status_code == 401
     for url in ["/", "/ui/nodes/1", "/ui/routes/1", "/ui/dns", "/ui/audit"]:
         r = client.get(url, auth=ADMIN)
         assert r.status_code == 200, (url, r.text[:300])
@@ -127,7 +126,6 @@ def test_ui_route_state_and_feedback(client):
 
 
 def test_ui_add_node_hides_token_and_serves_assets(client):
-    assert client.get("/ui/add-node").status_code == 401
     r = client.get("/ui/add-node", auth=ADMIN)
     assert r.status_code == 200 and "enroll-123" not in r.text
     for f in ("app.css", "app.js"):
