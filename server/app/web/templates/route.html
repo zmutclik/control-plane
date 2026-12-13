@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ r.name }} - control-plane{% endblock %}
+{% block content %}
+<h1>Route: {{ r.name }} <span class="mute">@ <a href="/ui/nodes/{{ r.node_id }}">{{ r.node.name }}</a></span></h1>
+{% if r.source == 'label' %}<div class="card"><b>Route ini berasal dari label container <code>{{ r.container_name }}</code>.</b>
+Setelah disimpan di sini, nilai dari server yang dipakai dan label tidak menimpanya lagi.
+{% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" class="inline"> <button class="sec">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
+<div class="card">
+<form method="post" action="/ui/routes/{{ r.id }}" class="grid">
+  <label>Rule</label><input type="text" name="rule" value="{{ r.rule }}" required>
+  <label>Target URL</label><input type="text" name="target_url" value="{{ r.target_url }}" placeholder="kosongkan bila pakai container">
+  <label>Container</label>
+  <div class="row"><select name="container_name"><option value="">-</option>
+    {% for c in r.node.containers %}<option {{ 'selected' if c.name==r.container_name }}>{{ c.name }}</option>{% endfor %}
+    {% if r.container_name and r.container_name not in r.node.containers|map(attribute='name') %}<option selected>{{ r.container_name }}</option>{% endif %}
+  </select> port <input type="text" name="container_port" value="{{ r.container_port or '' }}" style="width:80px;min-width:0" placeholder="auto">
+  scheme <select name="scheme">{% for sc in ['http','https','h2c'] %}<option {{ 'selected' if r.scheme==sc }}>{{ sc }}</option>{% endfor %}</select></div>
+  <label>Entrypoints</label><input type="text" name="entrypoints" value="{{ r.entrypoints|join(',') }}">
+  <label>Middlewares</label><input type="text" name="middlewares" value="{{ r.middlewares|join(',') }}">
+  <label>TLS</label><div class="row"><label><input type="checkbox" name="tls" value="true" {{ 'checked' if r.tls }}> aktif</label>
+    cert resolver <input type="text" name="cert_resolver" value="{{ r.cert_resolver }}" placeholder="letsencrypt"></div>
+  <label>Priority</label><input type="text" name="priority" value="{{ r.priority if r.priority is not none else '' }}" style="width:80px;min-width:0">
+  <label>Opsi</label><div class="row">
+    <label><input type="checkbox" name="enabled" value="true" {{ 'checked' if r.enabled }}> aktif</label>
+    <label><input type="checkbox" name="pass_host_header" value="true" {{ 'checked' if r.pass_host_header }}> pass host header</label></div>
+  <label>DNS</label><div class="row">
+    <label><input type="checkbox" name="dns_internal" value="true" {{ 'checked' if r.dns_internal }}> Pi-hole (IP internal)</label>
+    <label><input type="checkbox" name="dns_public" value="true" {{ 'checked' if r.dns_public }}> Cloudflare (IP publik)</label>
+    proxy Cloudflare <select name="dns_proxied">
+      <option value="" {{ 'selected' if r.dns_proxied is none }}>default</option>
+      <option value="true" {{ 'selected' if r.dns_proxied == true }}>ya</option>
+      <option value="false" {{ 'selected' if r.dns_proxied == false }}>tidak</option></select></div>
+  <span></span><div><button>Simpan</button></div>
+</form>
+</div>
+<form method="post" action="/ui/routes/{{ r.id }}/delete" onsubmit="return confirm('{{ 'Nonaktifkan' if r.source=='label' else 'Hapus' }} route {{ r.name }}?')">
+<button class="danger">{{ 'Nonaktifkan' if r.source=='label' else 'Hapus' }} route</button></form>
+{% endblock %}

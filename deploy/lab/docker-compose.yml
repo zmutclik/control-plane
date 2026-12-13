@@ -1,0 +1,85 @@
+# Lab satu mesin: server + 1 node (Traefik + agent) + 2 aplikasi contoh + Pi-hole v6.
+#   docker compose up -d --build
+#   UI     : http://localhost:8000      (admin / admin123)
+#   Pi-hole: http://localhost:8053/admin (password: pihole123)
+#   Uji    : curl -k --resolve whoami.rs.local:8443:127.0.0.1 https://whoami.rs.local:8443
+services:
+  control-plane:
+    build: ../../server
+    container_name: lab-control-plane
+    ports: ["8000:8000"]
+    environment:
+      CP_ADMIN_PASSWORD: admin123
+      CP_ENROLL_TOKEN: lab-enroll-token
+      CP_DNS_SYNC_INTERVAL: "20"
+      CP_PIHOLE_URL: http://pihole
+      CP_PIHOLE_PASSWORD: pihole123
+    volumes: ["cp-data:/srv/data"]
+    networks: [proxy]
+
+  pihole:
+    image: pihole/pihole:latest
+    container_name: lab-pihole
+    ports: ["8053:80", "5353:53/udp"]
+    environment:
+      FTLCONF_webserver_api_password: pihole123
+      FTLCONF_dns_listeningMode: all
+    networks: [proxy]
+
+  traefik:
+    image: traefik:v3.6
+    container_name: lab-traefik
+    ports: ["8080:80", "8443:443"]
+    volumes:
+      - ../node/traefik.yml:/etc/traefik/traefik.yml:ro
+      - dynamic:/etc/traefik/dynamic:ro
+    networks: [proxy]
+
+  cp-agent:
+    build: ../../agent
+    container_name: lab-cp-agent
+    network_mode: host
+    environment:
+      CP_SERVER_URL: http://127.0.0.1:8000
+      CP_ENROLL_TOKEN: lab-enroll-token
+      CP_NODE_NAME: vm-lab
+      CP_DOCKER_NETWORK: proxy
+      CP_INTERVAL: "10"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - dynamic:/etc/traefik/dynamic
+      - agent-state:/var/lib/cp-agent
+
+  # Aplikasi dengan label Traefik standar
+  whoami:
+    image: traefik/whoami
+    container_name: lab-whoami
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.whoami.rule=Host(`whoami.rs.local`)
+      - traefik.http.services.whoami.loadbalancer.server.port=80
+    networks: [proxy]
+
+  # Aplikasi dengan label ringkas control-plane
+  hello:
+    image: traefik/whoami
+    container_name: lab-hello
+    labels:
+      - control-plane.host=hello.rs.local
+      - control-plane.port=80
+    networks: [proxy]
+
+  # Aplikasi tanpa label sama sekali (bisa di-expose dari UI server)
+  nolabel:
+    image: traefik/whoami
+    container_name: lab-nolabel
+    networks: [proxy]
+
+volumes:
+  cp-data:
+  dynamic:
+  agent-state:
+
+networks:
+  proxy:
+    name: proxy

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}{{ node.name }} - control-plane{% endblock %}
+{% block content %}
+<h1>Node: {{ node.name }}
+ {% if online(node) %}<span class="badge ok">online</span>{% else %}<span class="badge bad">offline</span>{% endif %}
+ <span class="badge {{ 'ok' if node.status=='approved' else 'warn' if node.status=='pending' else 'bad' }}">{{ node.status }}</span></h1>
+
+<div class="card">
+<h2>Pengaturan node</h2>
+<form method="post" action="/ui/nodes/{{ node.id }}" class="grid">
+  <label>Status</label>
+  <select name="status">{% for st in ['approved','pending','disabled'] %}<option {{ 'selected' if node.status==st }}>{{ st }}</option>{% endfor %}</select>
+  <label>IP internal (Pi-hole)</label>
+  <div><input type="text" name="internal_ip_override" value="{{ node.internal_ip_override }}" placeholder="otomatis: {{ node.internal_ip }}"></div>
+  <label>IP publik (Cloudflare)</label>
+  <div><input type="text" name="public_ip_override" value="{{ node.public_ip_override }}" placeholder="otomatis: {{ node.public_ip or 'tidak terdeteksi' }}"></div>
+  <span></span><div><button>Simpan</button></div>
+</form>
+<p class="mute">Agent {{ node.agent_version }} · docker network Traefik: <code>{{ node.docker_network or '-' }}</code> ·
+{% for k, v in node.host_info.items() %}{{ k }}={{ v }} {% endfor %}</p>
+<form method="post" action="/ui/nodes/{{ node.id }}/delete" class="inline" onsubmit="return confirm('Hapus node {{ node.name }}? Agent akan mendaftar ulang bila masih berjalan.')"><button class="danger">Hapus node</button></form>
+</div>
+
+<div class="card">
+<h2>Route</h2>
+<table>
+<tr><th>Nama</th><th>Hostname</th><th>Tujuan</th><th>Sumber</th><th>DNS</th><th></th></tr>
+{% for r in node.routes %}
+<tr>
+<td><a href="/ui/routes/{{ r.id }}">{{ r.name }}</a> {% if not r.enabled %}<span class="badge bad">nonaktif</span>{% endif %}</td>
+<td>{% for h in hosts_from_rule(r.rule) %}<code>{{ h }}</code><br>{% else %}<code>{{ r.rule }}</code>{% endfor %}</td>
+<td>{% if r.target_url %}<code>{{ r.target_url }}</code>{% else %}container <code>{{ r.container_name }}</code>:{{ r.container_port or 'auto' }}{% endif %}</td>
+<td><span class="badge {{ 'info' if r.source=='label' else '' }}">{{ r.source }}</span>{% if r.overridden %} <span class="badge warn">diedit di server</span>{% endif %}</td>
+<td>{% if r.dns_internal %}<span class="badge">pihole</span>{% endif %} {% if r.dns_public %}<span class="badge">cloudflare</span>{% endif %}</td>
+<td><a href="/ui/routes/{{ r.id }}">edit</a></td>
+</tr>
+{% else %}<tr><td colspan="6" class="mute">Belum ada route.</td></tr>{% endfor %}
+</table>
+<h2 style="margin-top:16px">Tambah route ke layanan non-docker</h2>
+<form method="post" action="/ui/nodes/{{ node.id }}/routes" class="row">
+  <input type="text" name="name" placeholder="nama (mis. simrs)" required>
+  <input type="text" name="hostnames" placeholder="simrs.rs.local" required>
+  <input type="text" name="target_url" placeholder="http://10.0.0.20:8080" required>
+  <label><input type="checkbox" name="dns_public" value="true"> DNS publik</label>
+  <button>Tambah</button>
+</form>
+</div>
+
+<div class="card">
+<h2>Container ({{ node.containers|length }}), dilaporkan otomatis</h2>
+<table>
+<tr><th>Nama</th><th>Image</th><th>State</th><th>Port</th><th>Network</th><th>Expose lewat Traefik</th></tr>
+{% for c in node.containers %}
+<tr>
+<td>{{ c.name }}</td><td class="mute">{{ c.image }}</td>
+<td><span class="badge {{ 'ok' if c.state=='running' else 'bad' }}">{{ c.state }}</span></td>
+<td>{% for p in c.ports %}{{ p.private }}{% if p.public %}→{{ p.public }}{% endif %}/{{ p.protocol }} {% endfor %}</td>
+<td>{% for k, v in c.networks.items() %}{{ k }}: {{ v }}<br>{% endfor %}</td>
+<td>{% set rs = node.routes|selectattr('container_name','equalto',c.name)|list %}
+{% if rs %}{% for r in rs %}<a href="/ui/routes/{{ r.id }}">{{ r.name }}</a> {% endfor %}{% else %}
+<form method="post" action="/ui/nodes/{{ node.id }}/expose" class="row">
+<input type="hidden" name="container_name" value="{{ c.name }}">
+<input type="text" name="hostnames" placeholder="app.rs.local" required style="min-width:140px">
+<input type="text" name="port" placeholder="port" style="width:70px;min-width:0">
+<label><input type="checkbox" name="dns_public" value="true"> publik</label>
+<button>Expose</button></form>{% endif %}</td>
+</tr>
+{% endfor %}
+</table>
+</div>
+
+<div class="card">
+<h2>Dynamic config Traefik yang dikirim ke node ini</h2>
+<pre>{{ cfg }}</pre>
+</div>
+{% endblock %}

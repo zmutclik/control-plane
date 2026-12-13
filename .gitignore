@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+.env
+data/
+.pytest_cache/
+deploy/server/pgdata/
+deploy/node/dynamic/
+deploy/node/agent-state/
+deploy/node/letsencrypt/
+*.zip

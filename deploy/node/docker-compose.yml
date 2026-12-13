@@ -1,0 +1,34 @@
+# VM B, C, dst: Traefik + control-plane agent
+services:
+  traefik:
+    image: traefik:v3.6
+    container_name: traefik
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./dynamic:/etc/traefik/dynamic:ro      # ditulis oleh agent
+      - ./letsencrypt:/letsencrypt
+    env_file: .env                              # CF_DNS_API_TOKEN untuk sertifikat (opsional)
+    networks: [proxy]
+
+  cp-agent:
+    image: control-plane-agent:latest
+    build: ../../agent
+    container_name: cp-agent
+    restart: unless-stopped
+    network_mode: host                          # agar IP & hostname host terdeteksi benar
+    env_file: .env
+    environment:
+      CP_TRAEFIK_FILE: /etc/traefik/dynamic/control-plane.yml
+      CP_DOCKER_NETWORK: proxy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./dynamic:/etc/traefik/dynamic
+      - ./agent-state:/var/lib/cp-agent
+
+networks:
+  proxy:
+    name: proxy     # aplikasi lain cukup join network "proxy" (external: true)

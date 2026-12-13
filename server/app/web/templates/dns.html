@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>DNS</h1>
+<div class="card">
+<div class="row"><form method="post" action="/ui/dns/sync"><button>Sync sekarang</button></form>
+{% if s.dns_dry_run %}<span class="badge warn">DRY-RUN: tidak ada perubahan yang diterapkan</span>{% endif %}
+<span class="mute">Otomatis tiap {{ s.dns_sync_interval }} detik dan setiap kali config berubah.</span></div>
+{% if last %}
+<h2 style="margin-top:16px">Hasil sync terakhir ({{ last.started.strftime('%Y-%m-%d %H:%M:%S') }})</h2>
+{% if not last.actions and not last.errors %}<p class="mute">Tidak ada perubahan, semua record sudah sesuai.</p>{% endif %}
+{% if last.actions %}<pre>{{ last.actions|join('\n') }}</pre>{% endif %}
+{% if last.errors %}<div class="err">{% for e in last.errors %}{{ e }}<br>{% endfor %}</div>{% endif %}
+{% endif %}
+</div>
+<div class="card">
+<h2>Record yang dikelola control-plane</h2>
+<table><tr><th>Provider</th><th>Nama</th><th>Tipe</th><th>Isi</th><th>Proxied</th><th>Diperbarui</th></tr>
+{% for d in records %}
+<tr><td><span class="badge">{{ d.provider }}</span></td><td><code>{{ d.name }}</code></td><td>{{ d.type }}</td><td>{{ d.content }}</td>
+<td>{{ 'ya' if d.proxied else '-' }}</td><td class="mute">{{ d.updated_at.strftime('%Y-%m-%d %H:%M') }}</td></tr>
+{% else %}<tr><td colspan="6" class="mute">Belum ada record.</td></tr>{% endfor %}
+</table>
+<p class="mute">Record yang dibuat manual di Cloudflare/Pi-hole tidak pernah diubah atau dihapus (kecuali <code>CP_DNS_ADOPT_EXISTING=true</code>).</p>
+</div>
+{% endblock %}

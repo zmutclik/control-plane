@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Audit log</h1>
+<div class="card"><table>
+<tr><th>Waktu (UTC)</th><th>Pelaku</th><th>Aksi</th><th>Detail</th></tr>
+{% for a in rows %}<tr><td class="mute">{{ a.at.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ a.actor }}</td><td><code>{{ a.action }}</code></td><td><pre style="background:none;color:inherit;padding:0;margin:0;white-space:pre-wrap">{{ a.detail }}</pre></td></tr>{% endfor %}
+</table></div>
+{% endblock %}

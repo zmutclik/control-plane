@@ -1,0 +1,72 @@
+"""API untuk agent: daftar otomatis, lapor inventaris, ambil config."""
+import asyncio
+
+from fastapi import APIRouter, Depends
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..config import get_settings
+from ..db import SessionLocal, get_db
+from ..inventory import apply_report, audit, node_config
+from ..models import Node
+from ..schemas import ConfigOut, RegisterIn, RegisterOut, ReportIn, ReportOut
+from ..security import hash_token, new_token, require_enroll_token, require_node
+from ..traefik import config_hash
+
+router = APIRouter(prefix="/api/agent", tags=["agent"])
+
+
+@router.post("/register", response_model=RegisterOut, dependencies=[Depends(require_enroll_token)])
+def register(body: RegisterIn, db: Session = Depends(get_db)):
+    """Agent mendaftar sendiri pakai enroll token, mendapat token node unik."""
+    token = new_token()
+    node = db.scalar(select(Node).where(Node.name == body.name))
+    if node is None:
+        status = "approved" if get_settings().auto_approve else "pending"
+        node = Node(name=body.name, token_hash=hash_token(token), status=status)
+        db.add(node)
+        audit(db, f"agent:{body.name}", "node.register", f"status={status}")
+    else:
+        # agent kehilangan token (mis. volume dihapus) -> token baru, status tetap
+        node.token_hash = hash_token(token)
+        audit(db, f"agent:{body.name}", "node.reregister", "token diganti")
+    db.commit()
+    return RegisterOut(node_id=node.id, token=token, status=node.status)
+
+
+@router.post("/report", response_model=ReportOut)
+def report(body: ReportIn, node: Node = Depends(require_node), db: Session = Depends(get_db)):
+    """Laporan berkala: info host + seluruh container. Mengembalikan hash config terbaru."""
+    apply_report(db, node, body.model_dump())
+    db.commit()
+    return ReportOut(status=node.status, config_hash=node.config_hash if node.status == "approved" else "")
+
+
+@router.get("/config", response_model=ConfigOut)
+def get_config(node: Node = Depends(require_node), db: Session = Depends(get_db)):
+    """Dynamic config Traefik untuk node ini (ditulis agent ke file provider Traefik)."""
+    if node.status != "approved":
+        return ConfigOut(hash="", config={})
+    cfg = node_config(db, node)
+    return ConfigOut(hash=config_hash(cfg), config=cfg)
+
+
+def _current_hash(node_id: int) -> str:
+    with SessionLocal() as db:
+        node = db.get(Node, node_id)
+        return node.config_hash if node and node.status == "approved" else ""
+
+
+@router.get("/wait")
+async def wait_for_change(hash: str = "", timeout: int = 25, node: Node = Depends(require_node)):
+    """Long-poll: kembali segera setelah config node berubah dari `hash` (atau setelah timeout).
+
+    Membuat edit di server sampai ke agent dalam ~1 detik tanpa polling cepat.
+    """
+    for _ in range(max(1, min(timeout, 55))):
+        current = await run_in_threadpool(_current_hash, node.id)
+        if current != hash:
+            return {"changed": True, "hash": current}
+        await asyncio.sleep(1)
+    return {"changed": False, "hash": hash}
