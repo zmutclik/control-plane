@@ -12,7 +12,7 @@ from .acme_worker import AcmeWorker
 from .api import admin, agent
 from .auth import ensure_session_key
 from .certs import decrypt_key
-from .config import get_settings
+from .config import get_settings, require_own_secrets
 from .db import SessionLocal, init_db
 from .dns.sync import DnsSyncWorker
 from .models import AppSetting, Certificate
@@ -22,15 +22,13 @@ from .web import routes as web
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
-log = logging.getLogger("control-plane")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     s = get_settings()
+    require_own_secrets(s)
     init_db()
-    if s.admin_password == "change-me" or s.enroll_token == "change-me-enroll":
-        log.warning("CP_ADMIN_PASSWORD / CP_ENROLL_TOKEN masih default, segera ganti!")
     # Berhenti di sini bila CP_SECRET_KEY salah: agent tetap memakai config terakhir yang masih benar
     with SessionLocal() as db:
         for stored in db.scalars(select(Certificate.key_pem)):

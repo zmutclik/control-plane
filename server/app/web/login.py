@@ -1,9 +1,9 @@
 """Form login dan keluar."""
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from ..auth import COOKIE, SESSION_SECONDS, check_password, new_session, read_session, reject_cross_site
+from ..auth import COOKIE, SESSION_SECONDS, attempt_login, new_session, read_session, reject_cross_site
 from ..db import get_db
 from .routes import templates
 
@@ -28,10 +28,14 @@ def login(
     request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/"),
     db: Session = Depends(get_db),
 ):
-    me = check_password(username, password)
+    error, code, headers = "Nama pengguna atau password salah.", 401, None
+    try:
+        me = attempt_login(db, request, username, password)
+    except HTTPException as e:
+        me, error, code, headers = None, e.detail, e.status_code, e.headers
     if me is None:
         return templates.TemplateResponse(request, "login.html", {
-            "next": _safe_next(next), "username": username, "login_error": "Nama pengguna atau password salah."}, status_code=401)
+            "next": _safe_next(next), "username": username, "login_error": error}, status_code=code, headers=headers)
     res = RedirectResponse(_safe_next(next), status_code=303)
     https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto"))
     res.set_cookie(COOKIE, new_session(db, me), max_age=SESSION_SECONDS, httponly=True, samesite="lax", secure=https)

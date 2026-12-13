@@ -59,6 +59,18 @@ class Settings(BaseSettings):
     backup_interval_days: int = 7        # kirim cadangan tiap N hari; 0 = hanya saat diminta
 
 
+# Nilai bawaan di atas dan contoh di deploy/server/.env.example
+_PLACEHOLDERS = {"change-me", "change-me-enroll", "ganti-password-admin", "ganti-password-operator", "ganti-dengan-token-panjang"}
+
+
+def require_own_secrets(s: Settings) -> None:
+    """Server tidak boleh jalan dengan password yang tertulis di repo."""
+    bad = [f"CP_{name.upper()}" for name in ("admin_password", "operator_password", "enroll_token")
+           if getattr(s, name).strip() in _PLACEHOLDERS]
+    if bad:
+        raise RuntimeError(f"{', '.join(bad)} belum diganti dari nilai bawaan atau contoh. Isi di .env, lalu jalankan lagi server.")
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
