@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Masuk - control-plane{% endblock %}
+{% block content %}
+<section class="panel login"><div class="panel-head"><h1>Masuk</h1></div><div class="panel-body">
+<form method="post" action="/login" class="fields"><input type="hidden" name="next" value="{{ next }}">
+{% if login_error %}<div class="note bad" role="alert"><div>{{ login_error }}</div></div>{% endif %}
+<div class="field"><label for="username">Nama pengguna</label><input type="text" id="username" name="username" value="{{ username }}" required {{ 'autofocus' if not username }} autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+<div class="field"><label for="password">Password</label><input type="password" id="password" name="password" required {{ 'autofocus' if username }} autocomplete="current-password"></div>
+<button class="btn primary">Masuk</button></form></div></section>
+{% endblock %}

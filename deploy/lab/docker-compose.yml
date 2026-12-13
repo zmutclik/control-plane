@@ -10,6 +10,7 @@ services:
     ports: ["8000:8000"]
     environment:
       CP_ADMIN_PASSWORD: admin123
+      CP_OPERATOR_PASSWORD: operator123
       CP_ENROLL_TOKEN: lab-enroll-token
       CP_DNS_SYNC_INTERVAL: "20"
       CP_PIHOLE_URL: http://pihole

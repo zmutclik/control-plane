@@ -128,12 +128,25 @@ Node muncul otomatis di dashboard server.
 
 > Taruh server di belakang HTTPS (mis. Traefik di VM A) karena token dikirim di header.
 
+## Login
+
+Ada dua akun tetap, password-nya diatur lewat env:
+
+| Akun | Hak |
+|---|---|
+| `admin` | Mengubah semuanya |
+| `operator` | Melihat semuanya, mengelola route, dan menjalankan sync DNS |
+
+UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu diganti. API menerima HTTP Basic
+(`curl -u admin:PASS`) atau sesi dari UI.
+
 ## Konfigurasi server (env `CP_*`)
 
 | Variabel | Default | Keterangan |
 |---|---|---|
 | `CP_DATABASE_URL` | `sqlite:///./data/control-plane.db` | PostgreSQL: `postgresql+psycopg://user:pass@host/db` |
-| `CP_ADMIN_USER` / `CP_ADMIN_PASSWORD` | `admin` / `change-me` | Login UI & Admin API |
+| `CP_ADMIN_PASSWORD` | `change-me` | Password akun `admin` (UI & Admin API) |
+| `CP_OPERATOR_PASSWORD` | kosong | Password akun `operator`. Kosong = akun dimatikan |
 | `CP_ENROLL_TOKEN` | `change-me-enroll` | Token pendaftaran semua agent |
 | `CP_AUTO_APPROVE` | `true` | `false` = node baru *pending* sampai di-approve |
 | `CP_SECRET_KEY` | kosong | Mengenkripsi private key sertifikat di database. Server menolak start bila nilainya berubah |
@@ -194,6 +207,7 @@ Struktur:
 server/app/
   main.py          FastAPI app + worker DNS
   models.py        Node, Container, Route, Middleware, DnsRecord, AuditLog
+  auth.py          login admin/operator, cookie sesi
   labels.py        parser label docker -> route
   certs.py         validasi, pencocokan, dan enkripsi sertifikat sendiri
   cert_ops.py      simpan/hapus sertifikat (dipakai API & UI)
@@ -214,7 +228,7 @@ tests/             pytest (unit + end-to-end agent ↔ server)
 
 ## Rencana berikutnya
 
-- Login OIDC (Keycloak) dan role pengguna
+- Login OIDC (Keycloak)
 - Migrasi database dengan Alembic
 - Metrics Prometheus (status node, hasil DNS sync)
 - Alert bila node offline (Telegram/WhatsApp)

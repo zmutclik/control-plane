@@ -141,3 +141,9 @@ input[type=file]{width:100%;max-width:100%;padding:8px;border:1px solid var(--li
 textarea{width:100%;min-height:130px;padding:10px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:inherit;font-family:var(--mono);font-size:12px;resize:vertical}
 details.paste>summary{font-weight:400;font-size:13px;padding:6px 0;color:var(--mute);width:max-content}
 details.paste[open]>summary{border:0}
+
+/* Login */
+.login{width:min(420px,100%);margin:8vh auto 0}.login h1{font-size:20px}
+.me{display:flex;align-items:center;gap:12px;color:var(--mute);font-size:14px;white-space:nowrap}
+/* Akun operator: sembunyikan aksi khusus admin. Server tetap menolaknya; ini hanya merapikan tampilan */
+.operator form[method=post]:not([data-op]) :is(button,.savebar),.operator a.btn:is([href="/ui/add-node"],[href="/ui/certificates/new"],[href="/ui/certificates/letsencrypt"],[href="/ui/certificates/cloudflare"]){display:none}

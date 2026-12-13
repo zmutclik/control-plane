@@ -117,6 +117,9 @@
   const syncCf = () => $$("[data-cf]").forEach(el => el.hidden = el.dataset.cf !== cf.find(i => i.checked).value);
   if (cf.length) { cf.forEach(i => i.onchange = syncCf); syncCf(); }
 
+  // Operator: isian khusus admin tampil tetapi tidak bisa diubah
+  $$(".operator form[method=post]:not([data-op])").forEach(f => $$("input,select,textarea", f).forEach(i => i.disabled = true));
+
   // Halaman bertanda data-refresh dimuat ulang berkala selama tidak sedang dipakai
   const every = +document.body.dataset.refresh;
   if (every) setInterval(() => {

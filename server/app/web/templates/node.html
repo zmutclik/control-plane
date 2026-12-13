@@ -95,7 +95,7 @@
 </div>
 
 {% set host_pattern = '\\s*[A-Za-z0-9._\\-]+(\\s*,\\s*[A-Za-z0-9._\\-]+)*\\s*' %}
-<dialog id="d-expose" aria-labelledby="d-expose-h"><form method="post" action="/ui/nodes/{{ node.id }}/expose">
+<dialog id="d-expose" aria-labelledby="d-expose-h"><form method="post" action="/ui/nodes/{{ node.id }}/expose" data-op>
 <header><h2 id="d-expose-h">Buat route</h2><p>Untuk container <b data-cname></b></p></header>
 <input type="hidden" name="container_name">
 <div class="fields">
@@ -104,7 +104,7 @@
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
 
-<dialog id="d-url" aria-labelledby="d-url-h"><form method="post" action="/ui/nodes/{{ node.id }}/routes">
+<dialog id="d-url" aria-labelledby="d-url-h"><form method="post" action="/ui/nodes/{{ node.id }}/routes" data-op>
 <header><h2 id="d-url-h">Route ke alamat lain</h2><p>Untuk layanan di luar Docker, misalnya aplikasi di server lain.</p></header>
 <div class="fields">
 <div class="field"><label for="u-name">Nama route</label><input type="text" id="u-name" name="name" required autofocus autocomplete="off" pattern="[A-Za-z0-9_\-]+" title="Huruf, angka, strip, atau garis bawah" placeholder="lis"><p class="hint">Huruf, angka, strip, atau garis bawah.</p></div>

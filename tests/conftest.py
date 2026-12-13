@@ -8,6 +8,7 @@ sys.path[:0] = [str(ROOT / "server"), str(ROOT / "agent")]
 # Harus di-set sebelum app di-import (engine dibuat saat import)
 os.environ["CP_DATABASE_URL"] = "sqlite:///" + str(Path(os.environ.get("TMPDIR", "/tmp")) / f"cp-test-{os.getpid()}.db")
 os.environ["CP_ADMIN_PASSWORD"] = "secret"
+os.environ["CP_OPERATOR_PASSWORD"] = "secret-op"
 os.environ["CP_ENROLL_TOKEN"] = "enroll-123"
 os.environ["CP_DNS_SYNC_INTERVAL"] = "3600"
 
@@ -28,9 +29,18 @@ def fresh_db():
 
 
 @pytest.fixture
-def client():
+def anon():
+    """Browser yang belum login."""
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def client(anon):
+    """Browser yang sudah login sebagai admin lewat form. auth=ADMIN hanya berpengaruh pada /api."""
+    r = anon.post("/login", data={"username": ADMIN[0], "password": ADMIN[1]}, follow_redirects=False)
+    assert r.status_code == 303
+    return anon
 
 
 @pytest.fixture

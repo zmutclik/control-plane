@@ -16,9 +16,9 @@
 {% else %}<li>Aturan ini tidak memakai Host(), jadi sertifikat milik sendiri tidak dicocokkan.</li>{% endfor %}</ul></section>{% endif %}
 
 {% if r.source == 'label' %}<div class="note"><div>{% if r.overridden %}<b>Route ini sudah diedit di server.</b> Perubahan label container tidak lagi berpengaruh.{% else %}<b>Route ini berasal dari label container <code>{{ r.container_name }}</code>.</b> Setelah Anda menyimpan di sini, nilai dari server yang dipakai dan label diabaikan.{% endif %}</div>
-{% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" data-confirm="Kembalikan ke nilai label?" data-detail="Pengaturan yang berasal dari label akan dipakai lagi saat agent melapor berikutnya." data-action="Kembalikan"><button class="btn small">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
+{% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" data-op data-confirm="Kembalikan ke nilai label?" data-detail="Pengaturan yang berasal dari label akan dipakai lagi saat agent melapor berikutnya." data-action="Kembalikan"><button class="btn small">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
 
-<form method="post" action="/ui/routes/{{ r.id }}" class="stack" style="gap:20px">
+<form method="post" action="/ui/routes/{{ r.id }}" data-op class="stack" style="gap:20px">
 <section class="panel"><div class="panel-head"><h2>Alamat dan tujuan</h2></div><div class="panel-body"><div class="fields">
 <label class="check"><input type="checkbox" name="enabled" value="true" {{ 'checked' if r.enabled }}><span>Route aktif<span>Matikan untuk menghentikan route tanpa menghapusnya.</span></span></label>
 <div class="field"><label for="rule">Aturan hostname</label><input type="text" id="rule" name="rule" value="{{ r.rule }}" required spellcheck="false" style="font-family:var(--mono);font-size:14px" aria-describedby="rule-h"><p class="hint" id="rule-h">Format Traefik. Contoh dua hostname: <code>Host(`a.rs.local`) || Host(`b.rs.local`)</code></p></div>
@@ -55,6 +55,6 @@
 {% if r.source != 'label' or r.enabled %}
 {% set verb = 'Nonaktifkan' if r.source == 'label' else 'Hapus' %}
 <section class="panel"><div class="panel-head"><div><h2>{{ verb }} route</h2><p>{% if r.source == 'label' %}Route dari label tidak bisa dihapus di sini, karena akan muncul lagi saat agent melapor.{% else %}Hostname ini berhenti melayani pengguna dan DNS-nya ikut dicabut.{% endif %}</p></div>
-<form method="post" action="/ui/routes/{{ r.id }}/delete" data-confirm="{{ verb }} route {{ r.name }}?" data-detail="Pengguna tidak bisa lagi membuka hostname ini lewat {{ r.node.name }}." data-action="{{ verb }} route"><button class="btn danger">{{ verb }} route</button></form></div></section>
+<form method="post" action="/ui/routes/{{ r.id }}/delete" data-op data-confirm="{{ verb }} route {{ r.name }}?" data-detail="Pengguna tidak bisa lagi membuka hostname ini lewat {{ r.node.name }}." data-action="{{ verb }} route"><button class="btn danger">{{ verb }} route</button></form></div></section>
 {% endif %}
 {% endblock %}

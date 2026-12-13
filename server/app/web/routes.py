@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from .. import app_settings
 from ..acme_worker import create_order, retry_now
+from ..auth import require_admin, require_login
 from ..cert_ops import acme_order, delete_certificate, save_certificate
 from ..certs import CertError, best_certificate
 from ..config import get_settings
@@ -25,13 +26,14 @@ from ..labels import hosts_from_rule
 from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import RouteCreate, RoutePatch
-from ..security import require_admin
 from ..traefik import redact_config, resolve_target
 
-router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
+# Operator boleh melihat semua halaman dan mengelola route; endpoint lain meminta require_admin
+router = APIRouter(dependencies=[Depends(require_login)], include_in_schema=False)
 templates = Jinja2Templates(
     directory=str(Path(__file__).parent / "templates"),
-    context_processors=[lambda request: {"ok_message": _OK.get(request.query_params.get("ok", ""))}],
+    context_processors=[lambda request: {"ok_message": _OK.get(request.query_params.get("ok", "")),
+                                        "user": getattr(request.state, "user", None)}],
 )
 
 
@@ -193,7 +195,7 @@ def node_delete(node_id: int, db: Session = Depends(get_db), user: str = Depends
 @router.post("/ui/nodes/{node_id}/expose")
 def expose_container(
     node_id: int, container_name: str = Form(...), hostnames: str = Form(...), port: str = Form(""),
-    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_admin),
+    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     """Buat route manual untuk container yang tidak punya label."""
     name = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in container_name)
@@ -213,7 +215,7 @@ def expose_container(
 @router.post("/ui/nodes/{node_id}/routes")
 def add_manual_route(
     node_id: int, name: str = Form(...), hostnames: str = Form(...), target_url: str = Form(...),
-    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_admin),
+    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     """Route ke layanan non-docker (mis. SIMRS di VM lain): target_url langsung."""
     try:
@@ -253,7 +255,7 @@ def route_save(
     tls: bool = Form(False), enabled: bool = Form(False), pass_host_header: bool = Form(False),
     dns_internal: bool = Form(False), cf_target: str = Form("none"), private_restrict: bool = Form(False),
     dns_proxied: str = Form(""),
-    db: Session = Depends(get_db), user: str = Depends(require_admin),
+    db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     r = db.get(Route, route_id)
     if r is None:
@@ -275,7 +277,7 @@ def route_save(
 
 
 @router.post("/ui/routes/{route_id}/delete")
-def route_delete(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+def route_delete(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_login)):
     r = db.get(Route, route_id)
     if r is None:
         raise HTTPException(404)
@@ -285,7 +287,7 @@ def route_delete(route_id: int, db: Session = Depends(get_db), user: str = Depen
 
 
 @router.post("/ui/routes/{route_id}/reset")
-def route_reset(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+def route_reset(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_login)):
     r = db.get(Route, route_id)
     if r is None:
         raise HTTPException(404)
