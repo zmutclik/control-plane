@@ -7,6 +7,8 @@ Satu halaman web untuk mengatur alamat semua aplikasi Anda, di VM mana pun aplik
 Anda cukup memilih aplikasi dan menulis alamatnya, misalnya `simrs.rs.local`. control-plane lalu mengatur Traefik
 di VM itu, mendaftarkan alamatnya ke DNS, dan memasang sertifikat HTTPS yang cocok.
 
+![Halaman Node: daftar VM beserta statusnya](docs/ui-dashboard.png)
+
 ## Istilah
 
 | Istilah | Artinya |
@@ -61,8 +63,10 @@ lagi perintah yang sama.
 ## Memberi alamat ke aplikasi
 
 1. Buka node tempat aplikasi berjalan.
-2. Di daftar **Container**, klik **Buat route** pada aplikasinya.
+2. Buka tab **Container**, lalu klik **Buat route** pada aplikasinya.
 3. Isi alamat dan port aplikasi, lalu klik **Buat route**.
+
+![Halaman satu node: alamat tiap aplikasi dan statusnya](docs/ui-node.png)
 
 Alamat otomatis didaftarkan ke Pi-hole bila Pi-hole sudah diatur. Bila juga ingin memakai Cloudflare, pilih salah satu:
 
@@ -74,6 +78,8 @@ Untuk keduanya, hubungkan dulu Cloudflare dan nyalakan DNS-nya di menu **Sertifi
 Alamat juga bisa ditulis sebagai label di Docker Compose. Lihat [label yang didukung](docs/teknis.md#label-yang-didukung).
 
 ## Tentang DNS
+
+![Halaman DNS: alamat yang sudah didaftarkan](docs/ui-dns.png)
 
 - **Catatan DNS yang Anda buat sendiri tidak diubah.** Bila alamatnya sama, control-plane melewatinya.
 - **Ada mode simulasi.** Pada pemasangan baru, DNS belum benar-benar diubah. Periksa rencananya di halaman **DNS**.
