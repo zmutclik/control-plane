@@ -75,7 +75,8 @@ Alamat otomatis didaftarkan ke Pi-hole bila Pi-hole sudah diatur. Bila juga ingi
 - **Private**: memakai domain Anda, tetapi hanya bisa dibuka dari jaringan internal atau Tailscale.
 - **Publik**: bisa dibuka dari internet. Isi dulu IP publik di pengaturan node.
 
-Untuk keduanya, hubungkan dulu Cloudflare dan nyalakan DNS-nya di menu **Sertifikat** > **Cloudflare** > **Atur**.
+Untuk keduanya, isi dulu `CP_CLOUDFLARE_API_TOKEN` di `.env`, lalu jalankan lagi `docker compose up -d`.
+Cara membuat tokennya ada di menu **Sertifikat** > **Cloudflare** > **Periksa**.
 
 Alamat juga bisa ditulis sebagai label di Docker Compose. Lihat [label yang didukung](docs/teknis.md#label-yang-didukung).
 
@@ -93,7 +94,7 @@ Alamat juga bisa ditulis sebagai label di Docker Compose. Lihat [label yang didu
 
 Buka menu **Sertifikat**, lalu pilih salah satu:
 
-- **Minta Let's Encrypt**: gratis dan diperpanjang otomatis. Hubungkan dulu Cloudflare di halaman yang sama.
+- **Minta Let's Encrypt**: gratis dan diperpanjang otomatis. Isi dulu `CP_CLOUDFLARE_API_TOKEN` di `.env`.
 - **Unggah sertifikat**: untuk sertifikat yang Anda beli. Peringatan muncul mulai 30 hari sebelum masa berlakunya habis.
 
 ## Akun

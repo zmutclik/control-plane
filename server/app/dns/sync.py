@@ -56,14 +56,13 @@ class SyncResult:
 last_result: SyncResult | None = None
 
 
-def build_providers(s: Settings, db: Session) -> list[DnsProvider]:
-    from ..app_settings import cloudflare_dns_token
+def build_providers(s: Settings) -> list[DnsProvider]:
     from .cloudflare import CloudflareProvider
     from .pihole import PiholeProvider
 
     providers: list[DnsProvider] = []
-    if token := cloudflare_dns_token(db, s):
-        providers.append(CloudflareProvider(token, ttl=s.cloudflare_ttl))
+    if s.cloudflare_dns_on:
+        providers.append(CloudflareProvider(s.cloudflare_api_token, ttl=s.cloudflare_ttl))
     if s.pihole_url and s.pihole_password:
         providers.append(PiholeProvider(s.pihole_url, s.pihole_password, verify_tls=s.pihole_verify_tls))
     return providers
@@ -287,7 +286,7 @@ def run_sync(
     s = s or get_settings()
     res = SyncResult(dry_run=s.dns_dry_run)
     own = providers is None
-    providers = build_providers(s, db) if own else providers
+    providers = build_providers(s) if own else providers
     try:
         with _owner_lock:
             desired = desired_records(db, s)

@@ -1,5 +1,4 @@
 """Web UI sederhana (Jinja2, tanpa build frontend)."""
-import json
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -20,8 +19,8 @@ from ..cert_ops import acme_order, delete_certificate, save_certificate
 from ..certs import CertError, best_certificate
 from ..config import get_settings
 from ..db import get_db
+from ..dns import cloudflare
 from ..dns import sync as dns_sync
-from ..dns.cloudflare import CloudflareProvider
 from ..installer import public_url
 from ..inventory import audit, node_config, refresh_node_config, resolve_claim
 from ..labels import hosts_from_rule
@@ -93,9 +92,6 @@ _OK = {
     "cert": "Sertifikat disimpan. Node yang dicentang menerimanya dalam beberapa detik bila punya route yang cocok.",
     "requested": "Permintaan dikirim ke Let's Encrypt. Biasanya selesai dalam 1 sampai 2 menit.",
     "order-deleted": "Permintaan sertifikat dihapus.",
-    "cf": "Token Cloudflare benar dan sudah disimpan.",
-    "cf-saved": "Pengaturan Cloudflare disimpan.",
-    "cf-deleted": "Token Cloudflare dihapus dari control-plane.",
     "cert-deleted": "Sertifikat dihapus.",
     "restored": "Cadangan diimpor. Node kembali online setelah agent melapor, biasanya kurang dari 1 menit.",
     "dns": "Sync DNS selesai dijalankan.",
@@ -168,7 +164,7 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
     import yaml
     cfg = yaml.safe_dump(redact_config(node_config(db, node)), sort_keys=False, allow_unicode=True)
     return templates.TemplateResponse(request, "node.html", {
-        "node": node, "cfg": cfg, "error": error, "cf_dns": bool(app_settings.cloudflare_dns_token(db, get_settings()))})
+        "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on})
 
 
 @router.post("/ui/nodes/{node_id}")
@@ -266,7 +262,7 @@ def route_edit(request: Request, route_id: int, db: Session = Depends(get_db), e
     if r is None:
         raise HTTPException(404)
     return templates.TemplateResponse(request, "route.html", {"r": r, "error": error, "own_certs": _own_certs(db, r),
-        "cf_dns": bool(app_settings.cloudflare_dns_token(db, get_settings()))})
+        "cf_dns": get_settings().cloudflare_dns_on})
 
 
 @router.post("/ui/routes/{route_id}")
@@ -345,73 +341,34 @@ def certificates_page(request: Request, db: Session = Depends(get_db)):
         "certs": [{"c": c, "routes": _matching_routes(db, c), "order": acme_order(db, c)} for c in certs],
         "orders": list(db.scalars(select(AcmeOrder).where(AcmeOrder.certificate_id.is_(None)).order_by(AcmeOrder.id))),
         "busy": db.scalar(select(func.count()).select_from(AcmeOrder).where(AcmeOrder.status.in_(["pending", "running"]))),
-        "cf": _cf_state(db),
+        "cf": _cf_state(),
     })
 
 
 # ---------- Cloudflare + Let's Encrypt ----------
-def _cf_state(db: Session) -> dict:
-    own, env = bool(app_settings.get(db, app_settings.CF_TOKEN)), bool(get_settings().cloudflare_api_token)
-    return {"own": own, "env": env, "ready": own or env, "zones": app_settings.cloudflare_zones(db) if own else [],
-            "dns": bool(app_settings.cloudflare_dns_token(db, get_settings())),
-            "dns_own": app_settings.get(db, app_settings.CF_DNS_SYNC) == "1"}
-
-
-def _cf_page(request: Request, db: Session, error: str = ""):
-    return templates.TemplateResponse(request, "cloudflare.html", {
-        "cf": _cf_state(db), "cf_routes": _cf_routes(db), "error": error, "s": get_settings(),
-    }, status_code=422 if error else 200)
+def _cf_state(check: bool = False) -> dict:
+    """Keadaan token dari env. check=True ikut bertanya ke Cloudflare, jadi hanya untuk halaman yang membutuhkannya."""
+    s = get_settings()
+    state = {"ready": bool(s.cloudflare_api_token), "dns": s.cloudflare_dns_on, "zones": [], "error": ""}
+    if check and state["ready"]:
+        try:
+            state["zones"] = cloudflare.token_zones(s.cloudflare_api_token)
+            if not state["zones"]:
+                state["error"] = ("Token benar, tetapi tidak punya akses ke domain mana pun. "
+                                  "Tambahkan izin Zone:Read dan DNS:Edit untuk domain Anda.")
+        except Exception as e:
+            state["error"] = f"Cloudflare menolak token ini atau tidak bisa dihubungi. {str(e)[:200]}"
+    return state
 
 
 @router.get("/ui/certificates/cloudflare")
 def cloudflare_page(request: Request, db: Session = Depends(get_db)):
-    return _cf_page(request, db)
-
-
-def _check_cloudflare(token: str) -> list[str]:
-    provider = CloudflareProvider(token)
-    try:
-        return sorted(provider.zones())
-    finally:
-        provider.close()
-
-
-@router.post("/ui/certificates/cloudflare")
-def cloudflare_save(
-    request: Request, token: str = Form(""), dns_sync_on: bool = Form(False),
-    db: Session = Depends(get_db), user: str = Depends(require_admin),
-):
-    token = token.strip()
-    if token:
-        try:
-            zones = _check_cloudflare(token)
-        except Exception as e:
-            return _cf_page(request, db, f"Cloudflare menolak token ini atau tidak bisa dihubungi. {str(e)[:200]}")
-        if not zones:
-            return _cf_page(request, db, "Token benar, tetapi tidak punya akses ke domain mana pun. "
-                            "Tambahkan izin Zone:Read dan DNS:Edit untuk domain Anda.")
-        app_settings.put(db, app_settings.CF_TOKEN, token, secret=True)
-        app_settings.put(db, app_settings.CF_ZONES, json.dumps(zones))
-    elif not app_settings.get(db, app_settings.CF_TOKEN):
-        return _cf_page(request, db, "Token belum diisi.")
-    app_settings.put(db, app_settings.CF_DNS_SYNC, "1" if dns_sync_on else "0")
-    audit(db, user, "cloudflare.save", f"token={'diganti' if token else 'tetap'} dns_publik={'ya' if dns_sync_on else 'tidak'}")
-    db.commit()
-    dns_sync.request_dns_sync()
-    return _back(f"/ui/certificates?ok={'cf' if token else 'cf-saved'}")
-
-
-@router.post("/ui/certificates/cloudflare/delete")
-def cloudflare_delete(db: Session = Depends(get_db), user: str = Depends(require_admin)):
-    app_settings.drop(db, app_settings.CF_TOKEN, app_settings.CF_ZONES, app_settings.CF_DNS_SYNC)
-    audit(db, user, "cloudflare.delete")
-    db.commit()
-    return _back("/ui/certificates?ok=cf-deleted")
+    return templates.TemplateResponse(request, "cloudflare.html", {"cf": _cf_state(check=True), "cf_routes": _cf_routes(db)})
 
 
 def _le_page(request: Request, db: Session, domains: str | None = None, node_ids: list[int] | None = None,
              email: str | None = None, error: str = ""):
-    nodes, cf = list(db.scalars(select(Node).order_by(Node.name))), _cf_state(db)
+    nodes, cf = list(db.scalars(select(Node).order_by(Node.name))), _cf_state(check=True)
     if domains is None:
         domains = f"*.{cf['zones'][0]}, {cf['zones'][0]}" if len(cf["zones"]) == 1 else ""
     return templates.TemplateResponse(request, "letsencrypt.html", {
@@ -555,11 +512,11 @@ def _host_routes(db: Session) -> dict[str, list[Route]]:
 def dns_page(request: Request, db: Session = Depends(get_db)):
     records = list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
     s = get_settings()
-    active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": bool(app_settings.cloudflare_dns_token(db, s))}
+    active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": s.cloudflare_dns_on}
     return templates.TemplateResponse(request, "dns.html", {
-        "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": bool(app_settings.cloudflare_dns_token(db, get_settings())),
+        "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
         "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
-        "cf_state": _cf_state(db),
+        "cf_state": _cf_state(),
         "cf_routes": _cf_routes(db),
         "last": dns_sync.last_result, "s": get_settings(),
     })

@@ -15,6 +15,7 @@ from .acme_client import AcmeError, new_account_key, obtain
 from .cert_ops import save_certificate
 from .certs import CertError
 from .config import get_settings
+from .dns import cloudflare
 from .dns.cloudflare import CloudflareProvider
 from .inventory import audit
 from .models import AcmeOrder, Certificate, Node, utcnow
@@ -31,11 +32,16 @@ def create_order(db: Session, domains: list[str], node_ids: list[int], actor: st
     for d in domains:
         if not _DOMAIN.fullmatch(d):
             raise CertError(f"'{d}' bukan nama domain yang benar. Contoh: *.rsud.id")
-    if not app_settings.cloudflare_cert_token(db, get_settings()):
+    if not (token := get_settings().cloudflare_api_token):
         raise CertError("Token Cloudflare belum diatur.")
-    zones = app_settings.cloudflare_zones(db)
+    try:
+        zones = cloudflare.token_zones(token)
+    except Exception as e:
+        raise CertError(f"Cloudflare menolak token di server atau tidak bisa dihubungi. {str(e)[:200]}") from None
+    if not zones:
+        raise CertError("Token Cloudflare tidak punya akses ke domain mana pun.")
     for d in domains:
-        if zones and not any(d == z or d.endswith("." + z) for z in zones):
+        if not any(d == z or d.endswith("." + z) for z in zones):
             raise CertError(f"Token Cloudflare tidak bisa mengelola '{d}'. Domain yang bisa: {', '.join(zones)}.")
     if any(sorted(o.domains) == sorted(domains) for o in db.scalars(select(AcmeOrder))):
         raise CertError("Sertifikat untuk domain ini sudah ada di daftar.")
@@ -76,7 +82,7 @@ def process(session_factory: Callable[[], Session], order_id: int, obtain_fn=obt
         order = db.get(AcmeOrder, order_id)
         if order is None:
             return
-        domains, token = list(order.domains), app_settings.cloudflare_cert_token(db, s)
+        domains, token = list(order.domains), s.cloudflare_api_token
         key = app_settings.get(db, acc_key)
         if not key:
             key = new_account_key()

@@ -4,6 +4,7 @@
 {% block content %}
 <div class="head"><div><p class="crumb"><a href="/ui/certificates">Sertifikat</a> / Let's Encrypt</p><h1>Minta sertifikat Let's Encrypt</h1><p>Gratis dan diperpanjang otomatis.</p></div></div>
 {% if not cf.ready %}<section class="panel"><div class="empty"><h3>Cloudflare belum terhubung</h3><p>Let's Encrypt memeriksa kepemilikan domain lewat DNS Cloudflare.</p><a class="btn primary" href="/ui/certificates/cloudflare">Hubungkan Cloudflare</a></div></section>{% else %}
+{% if cf.error %}<div class="note warn"><div>{{ cf.error }}</div></div>{% endif %}
 <form method="post" class="stack" style="gap:20px"><section class="panel"><div class="panel-body"><div class="fields">
 <div class="field"><label for="domains">Domain</label><input type="text" id="domains" name="domains" value="{{ domains }}" required autocomplete="off" spellcheck="false" placeholder="*.rsud.id, rsud.id" aria-describedby="domains-h"><p class="hint" id="domains-h">Pisahkan dengan koma. <code>*.rsud.id</code> tidak mencakup <code>rsud.id</code>, jadi isi keduanya.{% if cf.zones|length > 1 %} Tersedia: {{ cf.zones|join(', ') }}.{% endif %}</p></div>
 <div class="field"><label for="email">Email <span class="mute">(opsional)</span></label><input type="email" id="email" name="email" value="{{ email }}" autocomplete="email"><p class="hint">Kontak untuk Let's Encrypt.</p></div>

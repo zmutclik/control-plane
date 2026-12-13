@@ -81,12 +81,17 @@ Cara backend dihubungi (otomatis, berurutan):
 
 ## Sertifikat Let's Encrypt lewat Cloudflare
 
-1. Menu **Sertifikat** > **Atur Cloudflare**, isi API token (izin Zone:Read + DNS:Edit, hanya untuk domain terkait).
+1. Isi `CP_CLOUDFLARE_API_TOKEN` di `.env` (izin Zone:Read + DNS:Edit, hanya untuk domain terkait), jalankan ulang
+   server, lalu periksa hasilnya di menu **Sertifikat** > **Cloudflare**.
 2. **Minta Let's Encrypt**, isi domain (mis. `*.rsud.id, rsud.id`), lalu centang node tujuannya.
 
 Verifikasi memakai DNS-01, jadi server tidak perlu bisa diakses dari internet. Perpanjangan otomatis berjalan
 saat sisa masa berlaku tinggal sepertiga. Permintaan yang gagal dicoba lagi dengan jeda 1 sampai 24 jam.
-Token dari UI tidak mengelola record DNS kecuali pilihan itu dinyalakan di halaman Cloudflare.
+Token itu juga mengelola record DNS route Private/Publik, kecuali `CP_CLOUDFLARE_DNS_SYNC=false`.
+
+Token tidak disimpan di database dan tidak ikut cadangan. Token yang dulu diisi lewat UI tidak dipakai lagi, dan
+dihapus dari database saat server start dengan `CP_CLOUDFLARE_API_TOKEN` terisi. Cadangan lama masih memuatnya
+(terenkripsi), jadi sebaiknya buat token baru lalu cabut yang lama di Cloudflare.
 
 ## Sertifikat sendiri (mis. wildcard Sectigo)
 
@@ -209,6 +214,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_AUDIT_KEEP_DAYS` | `365` | Riwayat yang lebih tua dihapus. `0` = disimpan selamanya |
 | `CP_DNS_ADOPT_EXISTING` | `false` | Ambil alih record manual yang bentrok |
 | `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit |
+| `CP_CLOUDFLARE_DNS_SYNC` | `true` | `false` = token hanya untuk sertifikat, record DNS tidak dikelola |
 | `CP_ACME_DIRECTORY` | Let's Encrypt produksi | Ganti ke URL staging untuk percobaan |
 | `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
@@ -271,7 +277,7 @@ server/app/
   cert_ops.py      simpan/hapus sertifikat (dipakai API & UI)
   acme_client.py   klien Let's Encrypt (DNS-01)
   acme_worker.py   permintaan + perpanjangan otomatis
-  app_settings.py  pengaturan dari UI (token Cloudflare, terenkripsi)
+  app_settings.py  pengaturan yang disimpan di database
   backup.py        cadangan SQLite terenkripsi + impor
   telegram.py      bot Telegram (status, node, peringatan, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru

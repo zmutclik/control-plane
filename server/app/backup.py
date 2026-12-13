@@ -126,7 +126,9 @@ def restore_backup(data: bytes, actor: str) -> Path:
 
     Pemanggil tidak boleh sedang memegang transaksi database. Bila gagal, data lama tetap utuh.
     """
+    from .app_settings import purge_cloudflare
     from .auth import ensure_session_key
+    from .config import get_settings
     from .db import SessionLocal, engine
     from .inventory import audit, refresh_all_nodes
     from .models import AcmeOrder
@@ -155,6 +157,7 @@ def restore_backup(data: bytes, actor: str) -> Path:
             raise BackupError(f"Database tidak bisa diganti: {e}") from None
         with SessionLocal() as db:
             ensure_session_key(db)
+            purge_cloudflare(db, get_settings())  # cadangan lama masih bisa berisi token
             audit(db, actor, "backup.restore", f"data sebelumnya disimpan di {safety}")
             refresh_all_nodes(db, actor)
             db.commit()

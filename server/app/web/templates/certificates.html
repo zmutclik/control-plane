@@ -27,6 +27,6 @@
 <div class="actions" style="justify-content:center"><a class="btn primary" href="/ui/certificates/{{ 'letsencrypt' if cf.ready else 'cloudflare' }}">{{ "Minta Let's Encrypt" if cf.ready else 'Hubungkan Cloudflare' }}</a><a class="btn" href="/ui/certificates/new">Unggah sertifikat</a></div></div>{% endif %}
 </section>
 
-<section class="panel"><div class="panel-head"><div><h2>Cloudflare</h2><p>{% if cf.own %}{{ cf.zones|join(', ') }}{% elif cf.env %}Token diambil dari <code>CP_CLOUDFLARE_API_TOKEN</code> di server.{% else %}Diperlukan untuk sertifikat Let's Encrypt.{% endif %}</p></div>
-<div class="actions"><span class="st {{ 'ok' if cf.ready }}">{{ 'Terhubung' if cf.ready else 'Belum diatur' }}</span><a class="btn small" href="/ui/certificates/cloudflare">Atur</a></div></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Cloudflare</h2><p>{% if cf.ready %}Token diambil dari <code>CP_CLOUDFLARE_API_TOKEN</code> di server.{% else %}Diperlukan untuk sertifikat Let's Encrypt.{% endif %}</p></div>
+<div class="actions"><span class="st {{ 'ok' if cf.ready }}">{{ 'Token terisi' if cf.ready else 'Belum diatur' }}</span><a class="btn small" href="/ui/certificates/cloudflare">Periksa</a></div></div></section>
 {% endblock %}

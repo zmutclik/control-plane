@@ -1,6 +1,7 @@
 """Konfigurasi server dari environment variable (prefix CP_)."""
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,8 +44,9 @@ class Settings(BaseSettings):
     # IP pengunjung yang boleh membuka route Private (LAN, Tailscale, IPv6 lokal)
     private_ranges: str = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,::1/128,fc00::/7,fe80::/10"
 
-    # Cloudflare
+    # Cloudflare. Token hanya dari sini, tidak pernah disimpan di database
     cloudflare_api_token: str = ""
+    cloudflare_dns_sync: bool = True     # False = token hanya untuk sertifikat Let's Encrypt
     cloudflare_proxied_default: bool = False
     cloudflare_ttl: int = 1              # 1 = auto
 
@@ -61,6 +63,15 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""         # dari @BotFather; kosong = bot dimatikan
     telegram_chat_id: str = ""           # chat yang dilayani, pisahkan dengan koma
     backup_interval_days: int = 7        # kirim cadangan tiap N hari; 0 = hanya saat diminta
+
+    @field_validator("cloudflare_api_token")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+    @property
+    def cloudflare_dns_on(self) -> bool:
+        return bool(self.cloudflare_api_token and self.cloudflare_dns_sync)
 
 
 # Nilai bawaan di atas dan contoh di deploy/server/.env.example
