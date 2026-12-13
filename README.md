@@ -41,6 +41,8 @@ Buka `.env`, lalu isi:
 | `CP_SECRET_KEY` | Kunci pengaman data. Buat dengan perintah yang sama, tetapi nilainya harus berbeda |
 | `CP_PIHOLE_URL`, `CP_PIHOLE_PASSWORD` | Alamat dan password Pi-hole. Kosongkan keduanya bila tidak dipakai |
 
+Server tidak mau jalan bila isian password, token, atau kunci masih memakai nilai contoh atau kosong. Yang boleh kosong hanya password `operator`.
+
 > **Simpan salinan `CP_SECRET_KEY` di tempat lain.** Tanpa kunci itu, cadangan tidak bisa dibuka.
 
 Jalankan:
@@ -133,7 +135,7 @@ isi dulu `CP_SECRET_KEY` dengan kunci yang lama. Matikan server lama sebelum pin
 
 | Gejala | Coba ini |
 |---|---|
-| Server tidak mau jalan | Lihat `docker logs control-plane`. Biasanya masih ada password contoh, atau `CP_SECRET_KEY` berubah |
+| Server tidak mau jalan | Lihat `docker logs control-plane`. Biasanya masih ada isian wajib yang kosong atau memakai nilai contoh, atau `CP_SECRET_KEY` berubah |
 | VM baru tidak muncul | Jalankan `docker logs cp-agent` di VM itu |
 | Alamat tidak bisa dibuka | Periksa tanda peringatan di halaman route, lalu halaman **DNS** |
 | Semua orang ikut terblokir saat login | `FORWARDED_ALLOW_IPS` belum diisi. Lihat [bagian login](docs/teknis.md#login) |

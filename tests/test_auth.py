@@ -158,14 +158,21 @@ def test_success_resets_count_and_unknown_name_is_not_logged(anon):
 def test_refuses_placeholder_secrets(monkeypatch):
     example = Path(__file__).parents[1] / "deploy/server/.env.example"
     values = dict(re.findall(r"^CP_(\w+)=(.*)$", example.read_text(), re.M))
-    good = {"admin_password": "a", "operator_password": "", "enroll_token": "b"}
+    good = {"admin_password": "a", "operator_password": "", "enroll_token": "b", "secret_key": "c"}
     require_own_secrets(Settings(_env_file=None, **good))
-    for name in good:
+    for name in ("admin_password", "operator_password", "enroll_token"):
         with pytest.raises(RuntimeError, match=f"^CP_{name.upper()} belum diganti"):
             require_own_secrets(Settings(_env_file=None, **{**good, name: values[name.upper()]}))
     for name in ("admin_password", "enroll_token"):
         with pytest.raises(RuntimeError):
             require_own_secrets(Settings(_env_file=None, **{**good, name: Settings.model_fields[name].default}))
+
+    for name in ("admin_password", "enroll_token", "secret_key"):
+        for empty in ("", "  "):
+            with pytest.raises(RuntimeError, match=f"^CP_{name.upper()} masih kosong"):
+                require_own_secrets(Settings(_env_file=None, **{**good, name: empty}))
+    with pytest.raises(RuntimeError, match="CP_ADMIN_PASSWORD.*CP_SECRET_KEY"):  # semua masalah disebut sekaligus
+        require_own_secrets(Settings(_env_file=None, **{**good, "admin_password": "change-me", "secret_key": ""}))
 
     monkeypatch.setattr(get_settings(), "admin_password", "change-me")
     with pytest.raises(RuntimeError), TestClient(app):

@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     # False = node baru berstatus "pending" sampai di-approve di UI
     auto_approve: bool = True
 
-    # Mengenkripsi private key sertifikat di database. Kosong = disimpan tanpa enkripsi.
+    # Mengenkripsi private key sertifikat di database. Wajib diisi, server menolak start bila kosong.
     secret_key: str = ""
 
     # Riwayat yang lebih tua dari N hari dihapus; 0 = disimpan selamanya
@@ -68,11 +68,16 @@ _PLACEHOLDERS = {"change-me", "change-me-enroll", "ganti-password-admin", "ganti
 
 
 def require_own_secrets(s: Settings) -> None:
-    """Server tidak boleh jalan dengan password yang tertulis di repo."""
-    bad = [f"CP_{name.upper()}" for name in ("admin_password", "operator_password", "enroll_token")
-           if getattr(s, name).strip() in _PLACEHOLDERS]
-    if bad:
-        raise RuntimeError(f"{', '.join(bad)} belum diganti dari nilai bawaan atau contoh. Isi di .env, lalu jalankan lagi server.")
+    """Server tidak boleh jalan dengan rahasia yang kosong atau yang tertulis di repo."""
+    problems = []
+    for name in ("admin_password", "operator_password", "enroll_token", "secret_key"):
+        value = getattr(s, name).strip()
+        if value in _PLACEHOLDERS:
+            problems.append(f"CP_{name.upper()} belum diganti dari nilai bawaan atau contoh")
+        elif not value and name != "operator_password":  # operator kosong = akunnya sengaja dimatikan
+            problems.append(f"CP_{name.upper()} masih kosong")
+    if problems:
+        raise RuntimeError(f"{'; '.join(problems)}. Isi di .env, lalu jalankan lagi server.")
 
 
 @lru_cache
