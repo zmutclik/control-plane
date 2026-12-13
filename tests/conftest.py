@@ -15,6 +15,7 @@ os.environ["CP_DNS_SYNC_INTERVAL"] = "3600"
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app import auth  # noqa: E402
 from app.db import Base, engine, SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -25,6 +26,7 @@ ADMIN = ("admin", "secret")
 def fresh_db():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    auth._failures.clear()
     yield
 
 

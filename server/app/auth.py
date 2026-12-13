@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
+import threading
 import time
 from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
@@ -18,9 +20,12 @@ from sqlalchemy.orm import Session
 from . import app_settings
 from .config import get_settings
 from .db import get_db
+from .models import AuditLog
 
 COOKIE = "cp_session"
 SESSION_SECONDS = 7 * 86400
+MAX_FAILURES = 10
+BLOCK_SECONDS = 15 * 60
 _SESSION_KEY = "session_key"
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _basic = HTTPBasic(realm="control-plane", auto_error=False)
@@ -46,6 +51,48 @@ def check_password(username: str, password: str) -> Principal | None:
     expected = _password_of(username)
     ok = secrets.compare_digest(password.encode(), expected.encode())
     return Principal(username) if ok and expected else None
+
+
+# ---------- batas percobaan login ----------
+_failures: dict[tuple[str, str], tuple[int, float]] = {}  # (alamat, akun) -> (jumlah gagal, dilupakan pada)
+_failures_lock = threading.Lock()
+
+
+def _client_address(request: Request) -> str:
+    host = request.client.host if request.client else "-"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    # Satu pelanggan IPv6 biasanya memegang /64 penuh, jadi dihitung sebagai satu alamat
+    return str(ipaddress.ip_network(f"{ip}/64", strict=False)) if ip.version == 6 else host
+
+
+def attempt_login(db: Session, request: Request, username: str, password: str) -> Principal | None:
+    """Periksa password. 429 bila alamat ini sudah terlalu sering gagal untuk akun itu, walaupun password-nya benar."""
+    # Nama yang tidak dikenal tidak dicatat apa adanya, karena bisa saja itu password yang salah kolom
+    account = username.strip().lower() if username.strip().lower() in ("admin", "operator") else "tidak dikenal"
+    key, now = (_client_address(request), account), time.monotonic()
+    with _failures_lock:
+        count, until = _failures.get(key, (0, 0.0))
+        if until <= now:
+            count = 0
+        if count >= MAX_FAILURES:
+            wait = int(until - now) + 1
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                f"Terlalu banyak percobaan login. Coba lagi dalam {-(-wait // 60)} menit.",
+                                headers={"Retry-After": str(wait)})
+        if me := check_password(username, password):
+            _failures.pop(key, None)
+            return me
+        for old in [k for k, (_, t) in _failures.items() if t <= now]:
+            del _failures[old]
+        count += 1
+        _failures[key] = (count, now + BLOCK_SECONDS)
+    blocked = f", diblokir {BLOCK_SECONDS // 60} menit" if count >= MAX_FAILURES else ""
+    db.add(AuditLog(actor="login", action="login.failed", detail=f"akun {account} dari {key[0]}, gagal ke-{count}{blocked}"))
+    db.commit()
+    return None
 
 
 # ---------- cookie sesi: "<akun>.<kedaluwarsa>.<tanda tangan>" ----------
@@ -92,7 +139,10 @@ def _login(
 ) -> Principal:
     reject_cross_site(request)
     is_api = request.url.path.startswith("/api/")
-    me = check_password(creds.username, creds.password) if is_api and creds else read_session(db, request.cookies.get(COOKIE))
+    if is_api and creds:
+        me = attempt_login(db, request, creds.username, creds.password)
+    else:
+        me = read_session(db, request.cookies.get(COOKIE))
     if me is None:
         if is_api:  # tanpa WWW-Authenticate, supaya browser tidak memunculkan kotak login bawaannya
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "login salah atau belum login")

@@ -1,10 +1,14 @@
+import re
 import time
+from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app import auth
 from app.api import admin
-from app.config import get_settings
+from app.config import Settings, get_settings, require_own_secrets
+from app.main import app
 from app.web import routes as web
 from conftest import ADMIN, container, register, report
 
@@ -108,3 +112,61 @@ def test_cross_site_form_rejected(client):
         assert client.post("/ui/dns/sync", headers={"Origin": origin}).status_code == 403
         assert client.post("/login", headers={"Origin": origin}).status_code == 403
     assert client.post("/ui/dns/sync", headers={"Origin": "http://testserver"}, follow_redirects=False).status_code == 303
+
+
+def test_login_blocked_after_too_many_failures(anon, monkeypatch):
+    codes = [login(anon, "admin", "salah").status_code for _ in range(auth.MAX_FAILURES + 1)]
+    assert codes == [401] * auth.MAX_FAILURES + [429]
+    r = login(anon, *ADMIN)  # password benar pun ditolak, dan API memakai hitungan yang sama
+    assert r.status_code == 429 and "Coba lagi dalam 15 menit" in r.text and int(r.headers["retry-after"]) > 0
+    assert anon.get("/api/nodes", auth=ADMIN).status_code == 429
+    assert login(anon, *OPERATOR).status_code == 303
+    log = [a for a in anon.get("/api/audit").json() if a["action"] == "login.failed"]
+    assert len(log) == auth.MAX_FAILURES and "akun admin dari testclient, gagal ke-10, diblokir" in log[0]["detail"]
+
+    later = time.monotonic() + auth.BLOCK_SECONDS + 1
+    monkeypatch.setattr(auth.time, "monotonic", lambda: later)
+    assert login(anon, *ADMIN).status_code == 303
+
+
+def test_api_failures_count_but_session_keeps_working(client):
+    codes = [client.get("/api/nodes", auth=("admin", "salah")).status_code for _ in range(auth.MAX_FAILURES + 1)]
+    assert codes[-2:] == [401, 429]
+    assert client.get("/").status_code == 200 and client.get("/api/nodes").status_code == 200
+
+
+def test_other_address_is_not_blocked(anon):
+    def status(ip, password):
+        return login(TestClient(app, client=(ip, 1)), "admin", password).status_code
+
+    for i in range(auth.MAX_FAILURES):
+        status(f"2001:db8::{i}", "salah")  # satu /64 = satu alamat
+    assert status("2001:db8::ffff", "secret") == 429
+    assert status("2001:db8:0:1::1", "secret") == 303 and status("10.0.0.5", "secret") == 303
+
+
+def test_success_resets_count_and_unknown_name_is_not_logged(anon):
+    for _ in range(2):
+        for _ in range(auth.MAX_FAILURES - 1):
+            assert login(anon, "admin", "salah").status_code == 401
+        assert login(anon, *ADMIN).status_code == 303
+    login(anon, "PasswordSalahKolom", "x")
+    audit = anon.get("/api/audit").text
+    assert "akun tidak dikenal" in audit and "salahkolom" not in audit.lower()
+
+
+def test_refuses_placeholder_secrets(monkeypatch):
+    example = Path(__file__).parents[1] / "deploy/server/.env.example"
+    values = dict(re.findall(r"^CP_(\w+)=(.*)$", example.read_text(), re.M))
+    good = {"admin_password": "a", "operator_password": "", "enroll_token": "b"}
+    require_own_secrets(Settings(_env_file=None, **good))
+    for name in good:
+        with pytest.raises(RuntimeError, match=f"^CP_{name.upper()} belum diganti"):
+            require_own_secrets(Settings(_env_file=None, **{**good, name: values[name.upper()]}))
+    for name in ("admin_password", "enroll_token"):
+        with pytest.raises(RuntimeError):
+            require_own_secrets(Settings(_env_file=None, **{**good, name: Settings.model_fields[name].default}))
+
+    monkeypatch.setattr(get_settings(), "admin_password", "change-me")
+    with pytest.raises(RuntimeError), TestClient(app):
+        pass

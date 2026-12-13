@@ -157,6 +157,11 @@ Ada dua akun tetap, password-nya diatur lewat env:
 UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu diganti. API menerima HTTP Basic
 (`curl -u admin:PASS`) atau sesi dari UI.
 
+Setelah 10 kali gagal, alamat itu diblokir 15 menit untuk akun tersebut. Yang sudah login tidak terganggu, dan login
+gagal tercatat di **Riwayat**. Bila server di belakang Traefik, isi `FORWARDED_ALLOW_IPS` di `.env` dengan IP Traefik
+(seperti yang terlihat di log server). Tanpa itu semua pengunjung terhitung satu alamat dan ikut terblokir bersama.
+Jangan isi `*` bila port 8000 bisa diakses langsung, karena alamat pengunjung jadi bisa dipalsukan.
+
 ## Bot Telegram dan cadangan
 
 1. Buat bot lewat [@BotFather](https://t.me/BotFather), lalu isi `CP_TELEGRAM_BOT_TOKEN`.
@@ -183,9 +188,9 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | Variabel | Default | Keterangan |
 |---|---|---|
 | `CP_DATABASE_URL` | `sqlite:///./data/control-plane.db` | PostgreSQL: `postgresql+psycopg://user:pass@host/db` |
-| `CP_ADMIN_PASSWORD` | `change-me` | Password akun `admin` (UI & Admin API) |
+| `CP_ADMIN_PASSWORD` | wajib diisi | Password akun `admin` (UI & Admin API). Server menolak start dengan nilai bawaan atau contoh |
 | `CP_OPERATOR_PASSWORD` | kosong | Password akun `operator`. Kosong = akun dimatikan |
-| `CP_ENROLL_TOKEN` | `change-me-enroll` | Token pendaftaran semua agent |
+| `CP_ENROLL_TOKEN` | wajib diisi | Token pendaftaran semua agent. Server menolak start dengan nilai bawaan atau contoh |
 | `CP_AUTO_APPROVE` | `true` | `false` = node baru *pending* sampai di-approve. Juga berlaku selama ada node yang dinonaktifkan |
 | `CP_SECRET_KEY` | kosong | Mengenkripsi private key sertifikat di database. Server menolak start bila nilainya berubah |
 | `CP_DEFAULT_ENTRYPOINTS` | `websecure` | Entrypoint default route |
@@ -247,7 +252,7 @@ Struktur:
 server/app/
   main.py          FastAPI app + worker DNS
   models.py        Node, Container, Route, Middleware, DnsRecord, AuditLog
-  auth.py          login admin/operator, cookie sesi
+  auth.py          login admin/operator, cookie sesi, batas percobaan
   labels.py        parser label docker -> route
   certs.py         validasi, pencocokan, dan enkripsi sertifikat sendiri
   cert_ops.py      simpan/hapus sertifikat (dipakai API & UI)
