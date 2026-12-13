@@ -21,7 +21,7 @@ _FIELDS = (
 def _apply(route: Route, data: RouteCreate | RoutePatch) -> None:
     sent = data.model_fields_set
     if data.hostnames:
-        route.rule = host_rule([h.strip().lower() for h in data.hostnames if h.strip()])
+        route.rule = host_rule(data.hostnames)
     elif data.rule:
         route.rule = data.rule
     for f in _FIELDS:

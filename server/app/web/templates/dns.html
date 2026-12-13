@@ -8,6 +8,11 @@
 
 {% if s.dns_dry_run %}<div class="note warn"><div><b>Mode simulasi aktif.</b> Tidak ada perubahan yang diterapkan sampai <code>CP_DNS_DRY_RUN=false</code> di server.</div></div>{% endif %}
 
+{% for c in conflicts %}
+<div class="note warn"><div><b>{{ c.name }}</b> ({{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}[c.provider] }}) milik node {{ c.owner_name }}, tetapi juga diminta node {{ c.node_name }}. Pindahkan hanya bila aplikasinya memang pindah.</div>
+<form method="post" action="/ui/dns/move"><input type="hidden" name="provider" value="{{ c.provider }}"><input type="hidden" name="name" value="{{ c.name }}"><input type="hidden" name="node_id" value="{{ c.node_id }}"><button class="btn small">Pindahkan ke {{ c.node_name }}</button></form></div>
+{% endfor %}
+
 <section class="panel"><div class="scroll"><table class="cards"><thead><tr><th>Penyedia</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>
 <tr><td class="name">Pi-hole</td><td data-l="Status"><span class="st {{ 'ok' if pihole }}">{{ 'Terpasang' if pihole else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">{% if pihole %}{{ s.pihole_url }}{% else %}Isi <code>CP_PIHOLE_URL</code> dan <code>CP_PIHOLE_PASSWORD</code> di server.{% endif %}</span></td></tr>
 <tr><td class="name">Cloudflare</td><td data-l="Status"><span class="st {{ 'ok' if cf }}">{{ 'DNS menyala' if cf else 'DNS mati' if cf_state.ready else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">

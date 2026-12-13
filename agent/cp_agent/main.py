@@ -145,6 +145,9 @@ class Agent:
             log.warning("token node ditolak server, mendaftar ulang")
             self._token_file.unlink(missing_ok=True)
             r = self.http.post("/api/agent/report", json=report, headers=self._auth())
+        if r.status_code == 403:  # dinonaktifkan, atau nama node dipakai agent lain
+            log.warning("server menolak laporan: %s", r.json().get("detail", ""))
+            return
         r.raise_for_status()
         data = r.json()
         if data["status"] != "approved":

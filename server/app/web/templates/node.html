@@ -8,11 +8,16 @@
 <p>{{ node.effective_internal_ip or 'IP tidak diketahui' }}, terakhir lapor {{ m.waktu(node.last_seen) }}</p></div>
 </div>
 
+{% if node.claim %}
+<div class="note warn"><div><b>Agent lain mendaftar dengan nama node ini</b>{% if node.claim_from %} dari {{ node.claim_from }}{% endif %}. Setujui hanya bila Anda baru saja memasang ulang agent di VM ini. Bila tidak, ganti <code>CP_ENROLL_TOKEN</code>.</div>
+<form method="post" action="/ui/nodes/{{ node.id }}/claim"><input type="hidden" name="claim" value="{{ node.claim }}"><input type="hidden" name="decision" value="approve"><button class="btn primary">Setujui</button></form>
+<form method="post" action="/ui/nodes/{{ node.id }}/claim"><input type="hidden" name="claim" value="{{ node.claim }}"><input type="hidden" name="decision" value="reject"><button class="btn">Tolak</button></form></div>
+{% endif %}
 {% if node.status == 'pending' %}
 <div class="note warn"><div><b>Node ini menunggu persetujuan.</b> Setujui hanya bila Anda mengenali VM ini.</div>
 <form method="post" action="/ui/nodes/{{ node.id }}"><input type="hidden" name="status" value="approved"><input type="hidden" name="internal_ip_override" value="{{ node.internal_ip_override }}"><input type="hidden" name="public_ip_override" value="{{ node.public_ip_override }}"><button class="btn primary">Setujui node</button></form></div>
 {% elif node.status == 'disabled' %}
-<div class="note bad"><div><b>Node ini dinonaktifkan.</b> DNS-nya dicabut, tetapi Traefik di VM masih memakai config terakhir. Aktifkan lagi di tab Pengaturan.</div></div>
+<div class="note bad"><div><b>Node ini dinonaktifkan.</b> DNS-nya dicabut, tetapi Traefik di VM masih memakai config terakhir. Aktifkan lagi di tab Pengaturan. Selama ada node yang dinonaktifkan, setiap node baru perlu disetujui.</div></div>
 {% elif not online(node) %}
 <div class="note bad"><div><b>Agent tidak melapor.</b> Periksa di VM dengan <code>docker logs cp-agent</code>.</div></div>
 {% endif %}

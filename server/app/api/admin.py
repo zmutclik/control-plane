@@ -7,13 +7,14 @@ from ..auth import require_admin, require_login
 from ..cert_ops import delete_certificate, save_certificate
 from ..certs import CertError
 from ..db import get_db
-from ..dns.sync import run_sync
-from ..inventory import audit, node_config, refresh_all_nodes, refresh_node_config
+from ..config import get_settings
+from ..dns.sync import hostname_conflicts, move_hostname, run_sync
+from ..inventory import audit, node_config, refresh_all_nodes, refresh_node_config, resolve_claim
 from ..models import AuditLog, Certificate, Container, DnsRecord, Middleware, Node, Route
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import (
-    CertificateIn, CertificateOut, ContainerOut, DnsRecordOut, MiddlewareIn, MiddlewareOut, NodeOut, NodePatch,
-    RouteCreate, RouteOut, RoutePatch, SyncOut,
+    CertificateIn, CertificateOut, ClaimIn, ContainerOut, DnsRecordOut, HostnameConflictOut, HostnameMoveIn,
+    MiddlewareIn, MiddlewareOut, NodeOut, NodePatch, RouteCreate, RouteOut, RoutePatch, SyncOut,
 )
 from ..traefik import redact_config
 
@@ -48,6 +49,15 @@ def update_node(node_id: int, body: NodePatch, db: Session = Depends(get_db), us
     audit(db, user, "node.update", f"{node.name} {body.model_dump(exclude_unset=True)}")
     refresh_node_config(db, node, user)
     db.commit()
+    return node
+
+
+@router.post("/nodes/{node_id}/claim", response_model=NodeOut)
+def decide_claim(node_id: int, body: ClaimIn, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    """Setujui atau tolak agent yang mendaftar dengan nama node yang sudah ada."""
+    node = _node(db, node_id)
+    if not resolve_claim(db, node, body.claim, body.approve, user):
+        raise HTTPException(409, "permintaan itu sudah tidak ada atau sudah berganti")
     return node
 
 
@@ -171,6 +181,19 @@ def remove_certificate(name: str, db: Session = Depends(get_db), user: str = Dep
 @router.get("/dns/records", response_model=list[DnsRecordOut])
 def list_dns(db: Session = Depends(get_db), _: str = Depends(require_login)):
     return list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
+
+
+@router.get("/dns/conflicts", response_model=list[HostnameConflictOut])
+def list_dns_conflicts(db: Session = Depends(get_db), _: str = Depends(require_login)):
+    """Node yang meminta hostname milik node lain."""
+    return hostname_conflicts(db, get_settings())
+
+
+@router.post("/dns/move")
+def move_dns(body: HostnameMoveIn, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    if not move_hostname(db, get_settings(), body.provider, body.name, body.node_id, user):
+        raise HTTPException(409, "node itu tidak sedang meminta hostname ini")
+    return {"moved": body.name}
 
 
 @router.post("/dns/sync", response_model=SyncOut)

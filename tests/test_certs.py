@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from conftest import ADMIN, container, get_config, register, report
+from conftest import ADMIN, approve_claim, container, get_config, register, report
 
 from app.certs import CertError, covers, decrypt_key, encrypt_key, parse_certificate
 from app.config import get_settings
@@ -127,6 +127,7 @@ def test_reregister_revokes_key(client, wild):
     report(client, register(client, "vm-a"), [container("app", APP)])
     client.put("/api/certificates/wild", auth=ADMIN, json={**wild, "nodes": [1]})
     intruder = register(client, "vm-a")
+    approve_claim(client)
     assert "tls" not in get_config(client, intruder)["config"]
     assert client.get("/api/certificates", auth=ADMIN).json()[0]["node_names"] == []
 

@@ -9,6 +9,7 @@ from .certs import best_certificate, decrypt_key
 from .config import get_settings
 from .labels import default_port, hosts_from_rule
 from .models import Certificate, Container, Middleware, Node, Route
+from .validate import has_template
 
 
 # Nama middleware bawaan; definisi dari admin atau label dengan nama ini diabaikan
@@ -43,6 +44,11 @@ def resolve_target(route: Route, node: Node, containers: dict[str, Container]) -
     return None
 
 
+def is_unsafe(route: Route, url: str) -> bool:
+    """Route dari label (atau dari versi lama) yang memuat template Traefik tidak boleh dikirim ke node."""
+    return has_template([route.name, route.rule, route.entrypoints, route.middlewares, route.cert_resolver, url])
+
+
 def redact_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """Salinan config untuk ditampilkan ke admin, tanpa isi sertifikat dan private key."""
     certs = (cfg.get("tls") or {}).get("certificates")
@@ -66,7 +72,7 @@ def build_config(
         if not r.enabled:
             continue
         url = resolve_target(r, node, containers)
-        if not url:
+        if not url or is_unsafe(r, url):
             continue
         router: dict[str, Any] = {"rule": r.rule, "service": r.name}
         if r.entrypoints:
@@ -98,6 +104,9 @@ def build_config(
     if any(PRIVATE_MIDDLEWARE in r.get("middlewares", []) for r in routers.values()):
         ranges = [x.strip() for x in get_settings().private_ranges.split(",") if x.strip()]
         middlewares[PRIVATE_MIDDLEWARE] = {"ipAllowList": {"sourceRange": ranges}}
+
+    # Router yang memakai middleware terbuang ini ditolak Traefik, jadi tidak terbuka tanpa perlindungan
+    middlewares = {k: v for k, v in middlewares.items() if not has_template({k: v})}
 
     http: dict[str, Any] = {}
     if routers:

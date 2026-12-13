@@ -33,8 +33,11 @@ def require_node(
 ) -> Node:
     if not creds:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "token node diperlukan")
-    node = db.scalar(select(Node).where(Node.token_hash == hash_token(creds.credentials)))
+    hashed = hash_token(creds.credentials)
+    node = db.scalar(select(Node).where(Node.token_hash == hashed))
     if node is None:
+        if db.scalar(select(Node.id).where(Node.claim_token_hash == hashed)):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "nama node sudah dipakai, menunggu persetujuan admin di server")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "token node tidak dikenal")
     if node.status == "disabled":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "node dinonaktifkan")

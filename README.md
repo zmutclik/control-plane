@@ -23,7 +23,8 @@ Pusat konfigurasi **Traefik multi-VM** dengan **agent otomatis** dan **sync DNS*
 ## Cara kerja
 
 1. **Agent mendaftar sendiri.** Agent di tiap VM memakai satu `CP_ENROLL_TOKEN` yang sama,
-   lalu mendapat token node unik. Tidak perlu mendaftarkan VM secara manual.
+   lalu mendapat token node unik. Tidak perlu mendaftarkan VM secara manual. Nama yang sudah dipakai baru bisa
+   dipakai agent lain setelah disetujui admin; node lama tetap jalan sampai saat itu.
 2. **Semua container dilaporkan otomatis**: info host (OS, kernel, CPU, RAM, versi docker) dan
    setiap container (image, state, label, port, network). Laporan dikirim tiap `CP_INTERVAL`
    detik dan seketika saat ada event docker (start, stop, destroy).
@@ -45,6 +46,9 @@ Pusat konfigurasi **Traefik multi-VM** dengan **agent otomatis** dan **sync DNS*
 
 - Hanya record yang **dibuat control-plane** (tercatat di tabel `dns_records`) yang boleh diubah
   atau dihapus. Record buatan manual **tidak pernah disentuh** (kecuali `CP_DNS_ADOPT_EXISTING=true`).
+- Satu hostname dimiliki **satu node**. Node lain yang memintanya lewat label tidak mengubah DNS sampai admin
+  menekan **Pindahkan** di halaman **DNS**. Route yang dibuat di server boleh mengambil alih bila node lama sudah
+  tidak memakai hostname itu.
 - Record Cloudflare diberi comment `managed-by=control-plane`.
 - `CP_DNS_DRY_RUN=true` hanya menampilkan rencana perubahan di halaman **DNS**. Sangat disarankan
   saat pertama kali dipasang.
@@ -92,7 +96,7 @@ Menu **Sertifikat** > **Unggah sertifikat**, lalu isi sertifikat domain, CA bund
 
 - Route HTTPS memakai sertifikat yang hostname-nya cocok. `*.rs.id` mencakup `app.rs.id`, tetapi tidak
   `rs.id` atau `a.b.rs.id`. Bila semua hostname tercakup, `certResolver` (Let's Encrypt) tidak dipakai.
-- Private key hanya dikirim ke node yang dicentang dan punya route yang cocok. Node yang mendaftar ulang
+- Private key hanya dikirim ke node yang dicentang dan punya route yang cocok. Node yang agent-nya diganti
   kehilangan izin ini sampai dicentang lagi.
 - Perpanjangan: buka sertifikatnya, ganti filenya. Traefik memuatnya tanpa restart.
 - Dashboard memberi peringatan mulai 30 hari sebelum kedaluwarsa.
@@ -160,7 +164,7 @@ UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu 
 | `CP_ADMIN_PASSWORD` | `change-me` | Password akun `admin` (UI & Admin API) |
 | `CP_OPERATOR_PASSWORD` | kosong | Password akun `operator`. Kosong = akun dimatikan |
 | `CP_ENROLL_TOKEN` | `change-me-enroll` | Token pendaftaran semua agent |
-| `CP_AUTO_APPROVE` | `true` | `false` = node baru *pending* sampai di-approve |
+| `CP_AUTO_APPROVE` | `true` | `false` = node baru *pending* sampai di-approve. Juga berlaku selama ada node yang dinonaktifkan |
 | `CP_SECRET_KEY` | kosong | Mengenkripsi private key sertifikat di database. Server menolak start bila nilainya berubah |
 | `CP_DEFAULT_ENTRYPOINTS` | `websecure` | Entrypoint default route |
 | `CP_DEFAULT_CERT_RESOLVER` | kosong | Hanya bila Traefik Anda punya resolver sendiri. Sertifikat Let's Encrypt dari menu Sertifikat tidak memerlukannya |
