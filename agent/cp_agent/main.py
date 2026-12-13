@@ -34,7 +34,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 @dataclass
 class AgentConfig:
-    server_url: str = field(default_factory=lambda: os.environ.get("CP_SERVER_URL", "http://localhost:8000").rstrip("/"))
+    server_url: str = field(default_factory=lambda: os.environ.get("CP_SERVER_URL", "http://localhost:8040").rstrip("/"))
     enroll_token: str = field(default_factory=lambda: os.environ.get("CP_ENROLL_TOKEN", ""))
     node_name: str = field(default_factory=lambda: os.environ.get("CP_NODE_NAME") or socket.gethostname())
     internal_ip: str = field(default_factory=lambda: os.environ.get("CP_INTERNAL_IP", ""))

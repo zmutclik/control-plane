@@ -105,7 +105,7 @@ Menu **Sertifikat** > **Unggah sertifikat**, lalu isi sertifikat domain, CA bund
 ```bash
 cd deploy/lab
 docker compose up -d --build
-# UI       : http://localhost:8000   (admin / admin123)
+# UI       : http://localhost:8040   (admin / admin123)
 # Pi-hole  : http://localhost:8053/admin  (pihole123)
 curl -k --resolve whoami.rs.local:8443:127.0.0.1 https://whoami.rs.local:8443
 curl -k --resolve hello.rs.local:8443:127.0.0.1  https://hello.rs.local:8443
@@ -158,7 +158,7 @@ UI memakai form login. Sesi berlaku 7 hari, dan berakhir bila password akun itu 
 Setelah 10 kali gagal, alamat itu diblokir 15 menit untuk akun tersebut. Yang sudah login tidak terganggu, dan login
 gagal tercatat di **Riwayat**. Bila server di belakang Traefik, isi `FORWARDED_ALLOW_IPS` di `.env` dengan IP Traefik
 (seperti yang terlihat di log server). Tanpa itu semua pengunjung terhitung satu alamat dan ikut terblokir bersama.
-Jangan isi `*` bila port 8000 bisa diakses langsung, karena alamat pengunjung jadi bisa dipalsukan.
+Jangan isi `*` bila port 8040 bisa diakses langsung, karena alamat pengunjung jadi bisa dipalsukan.
 
 ## Bot Telegram dan cadangan
 
@@ -220,7 +220,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 
 | Variabel | Default | Keterangan |
 |---|---|---|
-| `CP_SERVER_URL` | `http://localhost:8000` | URL server |
+| `CP_SERVER_URL` | `http://localhost:8040` | URL server |
 | `CP_ENROLL_TOKEN` | - | Wajib untuk pendaftaran pertama |
 | `CP_NODE_NAME` | hostname | Nama node |
 | `CP_INTERNAL_IP` | deteksi otomatis | IP untuk record Pi-hole |
@@ -231,22 +231,22 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 
 ## API
 
-Dokumentasi interaktif tersedia di `http://<server>:8000/docs` setelah login ke UI. Contoh:
+Dokumentasi interaktif tersedia di `http://<server>:8040/docs` setelah login ke UI. Contoh:
 
 ```bash
 # expose container tanpa label
-curl -u admin:PASS -X POST http://cp:8000/api/routes -H 'Content-Type: application/json' \
+curl -u admin:PASS -X POST http://cp:8040/api/routes -H 'Content-Type: application/json' \
   -d '{"node_id":1,"name":"simrs","hostnames":["simrs.rs.local"],"container_name":"simrs","container_port":8080}'
 
 # route ke layanan non-docker (VM lain / bare metal)
-curl -u admin:PASS -X POST http://cp:8000/api/routes -H 'Content-Type: application/json' \
+curl -u admin:PASS -X POST http://cp:8040/api/routes -H 'Content-Type: application/json' \
   -d '{"node_id":1,"name":"lis","hostnames":["lis.rs.local"],"target_url":"http://10.0.0.50:8080"}'
 
 # middleware global untuk semua node
-curl -u admin:PASS -X PUT http://cp:8000/api/middlewares/secure-headers -H 'Content-Type: application/json' \
+curl -u admin:PASS -X PUT http://cp:8040/api/middlewares/secure-headers -H 'Content-Type: application/json' \
   -d '{"config":{"headers":{"stsSeconds":31536000,"frameDeny":true}}}'
 
-curl -u admin:PASS -X POST http://cp:8000/api/dns/sync     # sync DNS sekarang
+curl -u admin:PASS -X POST http://cp:8040/api/dns/sync     # sync DNS sekarang
 ```
 
 ## Development

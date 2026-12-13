@@ -11,7 +11,7 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "8000:8000"   # sebaiknya taruh di belakang Traefik/HTTPS, lalu hapus port ini
+      - "8040:8040"   # sebaiknya taruh di belakang Traefik/HTTPS, lalu hapus port ini
     volumes:
       - cp-data:/srv/data
 #pg     environment:
