@@ -1,0 +1,22 @@
+# Pi-hole v6 untuk MENGUJI sync DNS internal. Bukan untuk DNS produksi.
+#   cp .env.example .env   lalu isi
+#   docker compose up -d
+#   UI    : http://<UI_BIND_IP>:8053/admin  (Settings > Local DNS Records)
+#   Uji   : dig @<BIND_IP> -p 5354 app.rs.local
+#   Server: CP_PIHOLE_URL=http://<UI_BIND_IP>:8053 dan CP_PIHOLE_PASSWORD sama dengan di bawah
+services:
+  pihole:
+    image: pihole/pihole:latest
+    container_name: cp-pihole-test
+    ports:
+      - "${UI_BIND_IP:-127.0.0.1}:8053:80"
+      - "${BIND_IP:-127.0.0.1}:5354:53/udp"   # bukan port 53, supaya DNS mesin ini tidak terganggu
+      - "${BIND_IP:-127.0.0.1}:5354:53/tcp"
+    environment:
+      TZ: Asia/Jakarta
+      FTLCONF_webserver_api_password: ${PIHOLE_PASSWORD:?isi PIHOLE_PASSWORD di .env}
+      FTLCONF_dns_listeningMode: all
+    volumes: ["pihole-data:/etc/pihole"]
+
+volumes:
+  pihole-data:

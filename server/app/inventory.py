@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .dns.sync import request_dns_sync
 from .labels import parse_labels
-from .models import AuditLog, Container, Middleware, Node, Route, utcnow
+from .models import AuditLog, Certificate, Container, Middleware, Node, Route, utcnow
 from .traefik import build_config, config_hash
 
 log = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 # Field route yang berasal dari label (ditimpa saat sync, kecuali route di-override)
 _LABEL_FIELDS = (
     "rule", "entrypoints", "middlewares", "priority", "tls", "cert_resolver",
-    "container_port", "scheme", "pass_host_header", "dns_internal", "dns_public", "dns_proxied",
+    "container_port", "scheme", "pass_host_header", "dns_internal", "dns_public", "dns_private", "private_restrict", "dns_proxied",
 )
 
 
@@ -28,7 +28,7 @@ def audit(db: Session, actor: str, action: str, detail: str = "") -> None:
 
 def node_config(db: Session, node: Node) -> dict[str, Any]:
     mws = list(db.scalars(select(Middleware).order_by(Middleware.name)))
-    return build_config(node, list(node.routes), mws)
+    return build_config(node, list(node.routes), mws, list(db.scalars(select(Certificate))))
 
 
 def refresh_node_config(db: Session, node: Node, actor: str = "system") -> bool:

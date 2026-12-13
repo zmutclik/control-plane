@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # False = node baru berstatus "pending" sampai di-approve di UI
     auto_approve: bool = True
 
+    # Mengenkripsi private key sertifikat di database. Kosong = disimpan tanpa enkripsi.
+    secret_key: str = ""
+
     # Agent dianggap offline bila tidak lapor selama N detik
     node_offline_after: int = 60
 
@@ -34,10 +37,17 @@ class Settings(BaseSettings):
     dns_delete_stale: bool = True        # hapus record milik control-plane yang tidak dipakai lagi
     dns_adopt_existing: bool = False     # ambil alih record yang sudah ada (dibuat manual)
 
-    # Cloudflare (DNS publik)
+    # IP pengunjung yang boleh membuka route Private (LAN, Tailscale, IPv6 lokal)
+    private_ranges: str = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,::1/128,fc00::/7,fe80::/10"
+
+    # Cloudflare
     cloudflare_api_token: str = ""
     cloudflare_proxied_default: bool = False
     cloudflare_ttl: int = 1              # 1 = auto
+
+    # ---------- Let's Encrypt ----------
+    acme_directory: str = "https://acme-v02.api.letsencrypt.org/directory"
+    acme_dns_wait: int = 20              # detik menunggu record TXT tersebar
 
     # Pi-hole v6 (DNS internal)
     pihole_url: str = ""                 # mis. http://192.168.1.2

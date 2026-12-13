@@ -1,38 +1,60 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m with context %}
 {% block title %}{{ r.name }} - control-plane{% endblock %}
 {% block content %}
-<h1>Route: {{ r.name }} <span class="mute">@ <a href="/ui/nodes/{{ r.node_id }}">{{ r.node.name }}</a></span></h1>
-{% if r.source == 'label' %}<div class="card"><b>Route ini berasal dari label container <code>{{ r.container_name }}</code>.</b>
-Setelah disimpan di sini, nilai dari server yang dipakai dan label tidak menimpanya lagi.
-{% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" class="inline"> <button class="sec">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
-<div class="card">
-<form method="post" action="/ui/routes/{{ r.id }}" class="grid">
-  <label>Rule</label><input type="text" name="rule" value="{{ r.rule }}" required>
-  <label>Target URL</label><input type="text" name="target_url" value="{{ r.target_url }}" placeholder="kosongkan bila pakai container">
-  <label>Container</label>
-  <div class="row"><select name="container_name"><option value="">-</option>
-    {% for c in r.node.containers %}<option {{ 'selected' if c.name==r.container_name }}>{{ c.name }}</option>{% endfor %}
-    {% if r.container_name and r.container_name not in r.node.containers|map(attribute='name') %}<option selected>{{ r.container_name }}</option>{% endif %}
-  </select> port <input type="text" name="container_port" value="{{ r.container_port or '' }}" style="width:80px;min-width:0" placeholder="auto">
-  scheme <select name="scheme">{% for sc in ['http','https','h2c'] %}<option {{ 'selected' if r.scheme==sc }}>{{ sc }}</option>{% endfor %}</select></div>
-  <label>Entrypoints</label><input type="text" name="entrypoints" value="{{ r.entrypoints|join(',') }}">
-  <label>Middlewares</label><input type="text" name="middlewares" value="{{ r.middlewares|join(',') }}">
-  <label>TLS</label><div class="row"><label><input type="checkbox" name="tls" value="true" {{ 'checked' if r.tls }}> aktif</label>
-    cert resolver <input type="text" name="cert_resolver" value="{{ r.cert_resolver }}" placeholder="letsencrypt"></div>
-  <label>Priority</label><input type="text" name="priority" value="{{ r.priority if r.priority is not none else '' }}" style="width:80px;min-width:0">
-  <label>Opsi</label><div class="row">
-    <label><input type="checkbox" name="enabled" value="true" {{ 'checked' if r.enabled }}> aktif</label>
-    <label><input type="checkbox" name="pass_host_header" value="true" {{ 'checked' if r.pass_host_header }}> pass host header</label></div>
-  <label>DNS</label><div class="row">
-    <label><input type="checkbox" name="dns_internal" value="true" {{ 'checked' if r.dns_internal }}> Pi-hole (IP internal)</label>
-    <label><input type="checkbox" name="dns_public" value="true" {{ 'checked' if r.dns_public }}> Cloudflare (IP publik)</label>
-    proxy Cloudflare <select name="dns_proxied">
-      <option value="" {{ 'selected' if r.dns_proxied is none }}>default</option>
-      <option value="true" {{ 'selected' if r.dns_proxied == true }}>ya</option>
-      <option value="false" {{ 'selected' if r.dns_proxied == false }}>tidak</option></select></div>
-  <span></span><div><button>Simpan</button></div>
+{% set st = route_state(r) %}
+<div class="head"><div><p class="crumb"><a href="/">Node</a> / <a href="/ui/nodes/{{ r.node_id }}#route">{{ r.node.name }}</a> / {{ r.name }}</p>
+<div class="title"><h1>{{ r.name }}</h1>{{ m.status_route(r) }}</div><p>{{ st.help }}</p></div></div>
+
+<div class="flow big"><div><small>Pengguna membuka</small>{{ m.hosts(r) }}</div><div class="arrow" role="img" aria-label="diteruskan ke"></div><div><small>Diteruskan ke</small>{{ m.tujuan(r) }}</div></div>
+
+{% if r.tls %}<section class="panel"><div class="panel-head"><h2>Sertifikat HTTPS</h2><a href="/ui/certificates">Kelola sertifikat</a></div><ul class="log" style="font-family:inherit;font-size:14px">
+{% for o in own_certs %}<li><code>{{ o.host }}</code>: {% if o.allowed %}memakai <a href="/ui/certificates/{{ o.cert.id }}">{{ o.cert.name }}</a> {{ m.status_cert(o.cert) }}
+{% elif o.cert %}<a href="/ui/certificates/{{ o.cert.id }}">{{ o.cert.name }}</a> cocok, tetapi node {{ r.node.name }} belum diizinkan menerimanya.
+{% elif r.cert_resolver %}diminta otomatis lewat {{ r.cert_resolver }}.
+{% else %}memakai sertifikat bawaan Traefik, jadi browser akan memberi peringatan.{% endif %}</li>
+{% else %}<li>Aturan ini tidak memakai Host(), jadi sertifikat milik sendiri tidak dicocokkan.</li>{% endfor %}</ul></section>{% endif %}
+
+{% if r.source == 'label' %}<div class="note"><div>{% if r.overridden %}<b>Route ini sudah diedit di server.</b> Perubahan label container tidak lagi berpengaruh.{% else %}<b>Route ini berasal dari label container <code>{{ r.container_name }}</code>.</b> Setelah Anda menyimpan di sini, nilai dari server yang dipakai dan label diabaikan.{% endif %}</div>
+{% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" data-confirm="Kembalikan ke nilai label?" data-detail="Pengaturan yang berasal dari label akan dipakai lagi saat agent melapor berikutnya." data-action="Kembalikan"><button class="btn small">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
+
+<form method="post" action="/ui/routes/{{ r.id }}" class="stack" style="gap:20px">
+<section class="panel"><div class="panel-head"><h2>Alamat dan tujuan</h2></div><div class="panel-body"><div class="fields">
+<label class="check"><input type="checkbox" name="enabled" value="true" {{ 'checked' if r.enabled }}><span>Route aktif<span>Matikan untuk menghentikan route tanpa menghapusnya.</span></span></label>
+<div class="field"><label for="rule">Aturan hostname</label><input type="text" id="rule" name="rule" value="{{ r.rule }}" required spellcheck="false" style="font-family:var(--mono);font-size:14px" aria-describedby="rule-h"><p class="hint" id="rule-h">Format Traefik. Contoh dua hostname: <code>Host(`a.rs.local`) || Host(`b.rs.local`)</code></p></div>
+<fieldset><legend>Diteruskan ke</legend><div class="stack">
+<label class="check"><input type="radio" name="target_kind" value="container" {{ 'checked' if not r.target_url }}><span>Container di {{ r.node.name }}</span></label>
+<label class="check"><input type="radio" name="target_kind" value="url" {{ 'checked' if r.target_url }}><span>Alamat lain (URL)</span></label></div></fieldset>
+<div data-kind="container" class="two">
+<div class="field"><label for="cn">Container</label><select id="cn" name="container_name" required><option value="">Pilih container</option>
+{% for c in r.node.containers %}<option value="{{ c.name }}" {{ 'selected' if c.name == r.container_name }}>{{ c.name }}{{ '' if c.state == 'running' else ' (tidak jalan)' }}</option>{% endfor %}
+{% if r.container_name and r.container_name not in r.node.containers|map(attribute='name') %}<option value="{{ r.container_name }}" selected>{{ r.container_name }} (tidak ditemukan)</option>{% endif %}</select></div>
+<div class="field"><label for="cp">Port di dalam container</label><input type="text" id="cp" name="container_port" inputmode="numeric" pattern="[0-9]{1,5}" title="Angka port, misalnya 8080" value="{{ r.container_port or '' }}" placeholder="otomatis"></div></div>
+<div data-kind="url" class="field"><label for="tu">Alamat tujuan</label><input type="text" id="tu" name="target_url" required value="{{ r.target_url }}" pattern="\s*(https?|h2c)://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"></div>
+</div></div></section>
+
+<section class="panel"><div class="panel-head"><h2>DNS</h2></div><div class="panel-body"><div class="fields">
+<label class="check"><input type="checkbox" name="dns_internal" value="true" {{ 'checked' if r.dns_internal }}><span>Internal lewat Pi-hole<span>Menuju {{ r.node.effective_internal_ip or 'IP internal node (belum diketahui)' }}</span></span></label>
+{{ m.pilih_cf(r.node, cf_dns, r.cf_target) }}
+<label class="check" data-cf="private"><input type="checkbox" name="private_restrict" value="true" {{ 'checked' if r.private_restrict }}><span>Tolak pengunjung dari luar jaringan<span>Traefik hanya menerima IP LAN dan Tailscale untuk route ini.</span></span></label>
+<div class="field" data-cf="public"><label for="px">Proxy Cloudflare (awan oranye)</label><select id="px" name="dns_proxied"><option value="" {{ 'selected' if r.dns_proxied is none }}>Ikuti pengaturan server</option><option value="true" {{ 'selected' if r.dns_proxied == true }}>Ya, lewat proxy</option><option value="false" {{ 'selected' if r.dns_proxied == false }}>Tidak, DNS saja</option></select></div>
+</div></div></section>
+
+<details class="panel"><summary>Pengaturan Traefik lanjutan</summary><div class="panel-body"><div class="fields">
+<div class="two"><div class="field"><label for="ep">Entrypoint</label><input type="text" id="ep" name="entrypoints" value="{{ r.entrypoints|join(', ') }}" placeholder="websecure"><p class="hint">Pintu masuk di Traefik, pisahkan dengan koma.</p></div>
+<div class="field"><label for="mw">Middleware</label><input type="text" id="mw" name="middlewares" value="{{ r.middlewares|join(', ') }}"><p class="hint">Nama middleware, pisahkan dengan koma.</p></div></div>
+<label class="check"><input type="checkbox" name="tls" value="true" {{ 'checked' if r.tls }}><span>Pakai HTTPS (TLS)</span></label>
+<div class="two"><div class="field"><label for="cr">Cert resolver</label><input type="text" id="cr" name="cert_resolver" value="{{ r.cert_resolver }}" placeholder="letsencrypt"><p class="hint">Kosong berarti sertifikat bawaan Traefik.</p></div>
+<div class="field"><label for="pr">Prioritas</label><input type="text" id="pr" name="priority" inputmode="numeric" pattern="-?[0-9]+" title="Angka bulat" value="{{ r.priority if r.priority is not none else '' }}" placeholder="otomatis"><p class="hint">Angka lebih besar dicocokkan lebih dulu.</p></div></div>
+<div class="field" data-kind="container"><label for="sc">Protokol ke container</label><select id="sc" name="scheme">{% for sc in ['http','https','h2c'] %}<option {{ 'selected' if r.scheme == sc }}>{{ sc }}</option>{% endfor %}</select></div>
+<label class="check"><input type="checkbox" name="pass_host_header" value="true" {{ 'checked' if r.pass_host_header }}><span>Teruskan hostname asli ke aplikasi<span>Biasanya dibiarkan aktif.</span></span></label>
+</div></div></details>
+<div class="savebar"><button class="btn primary">Simpan perubahan</button><a class="btn" href="/ui/nodes/{{ r.node_id }}#route">Batal</a></div>
 </form>
-</div>
-<form method="post" action="/ui/routes/{{ r.id }}/delete" onsubmit="return confirm('{{ 'Nonaktifkan' if r.source=='label' else 'Hapus' }} route {{ r.name }}?')">
-<button class="danger">{{ 'Nonaktifkan' if r.source=='label' else 'Hapus' }} route</button></form>
+
+{% if r.source != 'label' or r.enabled %}
+{% set verb = 'Nonaktifkan' if r.source == 'label' else 'Hapus' %}
+<section class="panel"><div class="panel-head"><div><h2>{{ verb }} route</h2><p>{% if r.source == 'label' %}Route dari label tidak bisa dihapus di sini, karena akan muncul lagi saat agent melapor.{% else %}Hostname ini berhenti melayani pengguna dan DNS-nya ikut dicabut.{% endif %}</p></div>
+<form method="post" action="/ui/routes/{{ r.id }}/delete" data-confirm="{{ verb }} route {{ r.name }}?" data-detail="Pengguna tidak bisa lagi membuka hostname ini lewat {{ r.node.name }}." data-action="{{ verb }} route"><button class="btn danger">{{ verb }} route</button></form></div></section>
+{% endif %}
 {% endblock %}

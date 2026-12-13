@@ -1,0 +1,27 @@
+{% macro waktu(t, full=false) %}{% if t %}<time datetime="{{ t.isoformat(timespec='seconds') }}Z"{% if full %} data-full{% endif %}>{{ t.strftime('%Y-%m-%d %H:%M:%S') }} UTC</time>{% else %}belum pernah{% endif %}{% endmacro %}
+
+{% macro status_node(n) %}{% if n.status == 'pending' %}<span class="st warn">Menunggu persetujuan</span>
+{%- elif n.status == 'disabled' %}<span class="st bad">Dinonaktifkan</span>
+{%- elif online(n) %}<span class="st ok">Online</span>
+{%- else %}<span class="st bad">Offline</span>{% endif %}{% endmacro %}
+
+{% macro status_route(r) %}{% set s = route_state(r) %}<span class="st {{ s.level }}" title="{{ s.help }}">{{ s.label }}</span>{% endmacro %}
+
+{% macro status_cert(c) %}{% set d = days_left(c) %}{% if d < 0 %}<span class="st bad">Kedaluwarsa</span>
+{%- elif d < 30 %}<span class="st warn">{{ d }} hari lagi</span>
+{%- else %}<span class="st ok">Berlaku</span>{% endif %}{% endmacro %}
+
+{% macro pilih_node(nodes, node_ids) %}<section class="panel"><div class="panel-head"><div><h2>Kirim ke node</h2><p>Private key hanya dikirim ke node yang dicentang, dan hanya bila node itu punya route yang cocok.</p></div></div><div class="panel-body"><div class="stack">
+{% for n in nodes %}<label class="check"><input type="checkbox" name="nodes" value="{{ n.id }}" {{ 'checked' if n.id in node_ids }}><span>{{ n.name }}<span>{{ n.effective_internal_ip or 'IP tidak diketahui' }}{{ ', belum disetujui' if n.status == 'pending' }}</span></span></label>{% else %}<p class="mute">Belum ada node. Node bisa dicentang nanti.</p>{% endfor %}</div></div></section>{% endmacro %}
+
+{% macro pilih_cf(node, cf_dns, current='none') %}<fieldset><legend>Record di Cloudflare</legend><div class="stack">
+<label class="check"><input type="radio" name="cf_target" value="none" {{ 'checked' if current == 'none' }}><span>Tidak dibuat</span></label>
+<label class="check"><input type="radio" name="cf_target" value="private" {{ 'checked' if current == 'private' }}><span>Private<span>{% if node.effective_internal_ip %}Menuju {{ node.effective_internal_ip }}, hanya bisa dibuka dari jaringan yang menjangkau IP itu. Nama dan IP-nya tetap terlihat di DNS.{% else %}IP internal node belum diketahui, jadi record belum akan dibuat.{% endif %}</span></span></label>
+<label class="check"><input type="radio" name="cf_target" value="public" {{ 'checked' if current == 'public' }}><span>Publik<span>{% if node.effective_public_ip %}Menuju {{ node.effective_public_ip }}, bisa dibuka dari internet bila router meneruskan port 443 ke VM ini.{% else %}Node ini belum punya IP publik, jadi record belum akan dibuat. Isi di tab Pengaturan node.{% endif %}</span></span></label>
+</div>{% if not cf_dns %}<p class="hint">DNS Cloudflare masih mati, jadi record belum akan dibuat. <a href="/ui/certificates/cloudflare">Nyalakan</a></p>{% endif %}</fieldset>{% endmacro %}
+
+{% macro tujuan(r) %}{% if r.target_url %}<code>{{ r.target_url }}</code>{% else %}<code>{{ r.container_name }}:{{ r.container_port or 'otomatis' }}</code>{% endif %}{% endmacro %}
+
+{% macro host_link(h, u) %}<code>{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer" title="Buka {{ u }} di tab baru">{{ h }}</a>{% else %}{{ h }}{% endif %}</code>{% endmacro %}
+
+{% macro hosts(r) %}{% for h in hosts_from_rule(r.rule) %}{{ host_link(h, host_url(r, h)) }}{% else %}<code>{{ r.rule }}</code>{% endfor %}{% endmacro %}

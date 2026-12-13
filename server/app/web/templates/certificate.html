@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}{{ c.name if c else 'Tambah sertifikat' }} - control-plane{% endblock %}
+{% macro berkas(id, judul, hint, accept, wajib) %}<div class="field"><label for="{{ id }}">{{ judul }}{% if not wajib %} <span class="mute">(opsional)</span>{% endif %}</label>
+<input type="file" id="{{ id }}" name="{{ id }}_file" accept="{{ accept }}" aria-describedby="{{ id }}-h"><p class="hint" id="{{ id }}-h">{{ hint }}</p>
+<details class="paste"><summary>Atau tempel isinya</summary><textarea name="{{ id }}_text" spellcheck="false" autocomplete="off" aria-label="Isi {{ judul }}" placeholder="-----BEGIN ..."></textarea></details></div>{% endmacro %}
+{% block content %}
+<div class="head"><div><p class="crumb"><a href="/ui/certificates">Sertifikat</a> / {{ c.name if c else 'Unggah' }}</p>
+<div class="title"><h1>{{ c.name if c else 'Unggah sertifikat' }}</h1>{% if c %}{{ m.status_cert(c) }}{% endif %}</div></div></div>
+{% if request.url.scheme == 'http' and not order %}<div class="note warn"><div><b>Halaman ini dibuka lewat HTTP.</b> Private key akan dikirim tanpa enkripsi, kecuali koneksinya lewat VPN seperti Tailscale. Hindari mengunggah lewat jaringan yang tidak Anda percaya.</div></div>{% endif %}
+{% if not s.secret_key and not order %}<div class="note warn"><div><b>Private key akan disimpan tanpa enkripsi di database.</b> Set <code>CP_SECRET_KEY</code> di server dulu supaya terenkripsi.</div></div>{% endif %}
+
+{% if c %}<section class="panel"><div class="panel-body"><dl class="facts">
+<div><dt>Domain</dt><dd>{{ c.domains|join(', ') }}</dd></div><div><dt>Penerbit</dt><dd>{{ c.issuer or '-' }}</dd></div>
+<div><dt>Berlaku sampai</dt><dd>{{ c.not_after.strftime('%Y-%m-%d') }} ({{ days_left(c) }} hari lagi)</dd></div>
+<div><dt>CA bundle</dt><dd>{{ 'Lengkap' if c.chain_complete else 'Belum ada. Sebagian perangkat akan menolak sertifikat ini.' }}</dd></div>
+<div><dt>Sidik jari SHA-256</dt><dd><code>{{ c.fingerprint }}</code></dd></div></dl></div></section>
+{% if routes %}<section class="panel"><div class="panel-head"><h2>Route yang cocok</h2></div><ul class="log" style="font-family:inherit;font-size:14px">
+{% for x in routes %}<li><a href="/ui/routes/{{ x.route.id }}">{{ x.route.name }}</a> di {{ x.route.node.name }}{% if not x.allowed %}: <span style="color:var(--warn)">node belum dicentang, sertifikat tidak dikirim</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}{% endif %}
+
+<form method="post" enctype="multipart/form-data" class="stack" style="gap:20px">
+{% set files %}<div class="fields">
+{% if not c %}<div class="field"><label for="name">Nama</label><input type="text" id="name" name="name" value="{{ name }}" required pattern="[A-Za-z0-9._\-]+" title="Huruf, angka, titik, strip, atau garis bawah" placeholder="wildcard-rsud-2026" autocomplete="off"><p class="hint">Hanya untuk memudahkan Anda mengenalinya.</p></div>{% endif %}
+{{ berkas('cert', 'Sertifikat domain', 'File .crt, .cer, atau .pem. Di Sectigo biasanya bernama seperti domain Anda.', '.crt,.cer,.pem,.p7b,.txt', true) }}
+{{ berkas('chain', 'CA bundle', 'File .ca-bundle dari Sectigo. Tanpa ini sebagian HP menolak sertifikatnya. Urutannya dirapikan otomatis.', '.ca-bundle,.crt,.cer,.pem,.p7b,.txt', false) }}
+{{ berkas('key', 'Private key', 'File .key yang dibuat bersama CSR. Sectigo tidak mengirimkannya. Setelah disimpan, isinya tidak pernah ditampilkan lagi.', '.key,.pem,.txt', true) }}</div>{% endset %}
+{% if order %}<section class="panel"><div class="panel-head"><div><h2>Diperpanjang otomatis</h2><p>{% if order.status == 'error' %}<span style="color:var(--bad)">Percobaan terakhir gagal: {{ order.last_error }}</span>{% elif order.status == 'issued' %}Lewat Let's Encrypt, berikutnya sekitar {{ order.next_attempt.strftime('%Y-%m-%d') }}.{% else %}Sedang diminta ke Let's Encrypt.{% endif %}</p></div>
+<button type="submit" class="btn" formnovalidate formaction="/ui/certificates/orders/{{ order.id }}/retry">Perpanjang sekarang</button></div></section>
+{% elif c %}<details class="panel" {{ 'open' if error }}><summary>Perpanjang atau ganti file</summary><div class="panel-body">{{ files }}</div></details>
+{% else %}<section class="panel"><div class="panel-head"><h2>File sertifikat</h2></div><div class="panel-body">{{ files }}</div></section>{% endif %}
+{{ m.pilih_node(nodes, node_ids) }}
+<div class="savebar"><button class="btn primary">{{ 'Simpan' if order else 'Simpan sertifikat' }}</button><a class="btn" href="/ui/certificates">Batal</a></div></form>
+{% if c %}<section class="panel"><div class="panel-head"><div><h2>Hapus sertifikat</h2><p>Sertifikat dan private key dihapus dari server dan ditarik dari semua node.</p></div>
+<form method="post" action="/ui/certificates/{{ c.id }}/delete" data-confirm="Hapus sertifikat {{ c.name }}?" data-detail="{{ routes|selectattr('allowed')|list|length }} route berhenti memakainya. {{ '' if order else 'Pastikan Anda masih menyimpan private key aslinya.' }}" data-action="Hapus sertifikat"><button class="btn danger">Hapus sertifikat</button></form></div></section>{% endif %}
+{% endblock %}

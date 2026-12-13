@@ -1,8 +1,9 @@
 from collections.abc import Iterator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.schema import CreateColumn
 
 from .config import get_settings
 
@@ -37,6 +38,17 @@ def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
     Base.metadata.create_all(engine)
+    _add_missing_columns()
+
+
+def _add_missing_columns() -> None:
+    """Database dari versi lama: tambahkan kolom baru. Hanya untuk kolom yang punya server_default."""
+    have = {c["name"] for c in inspect(engine).get_columns("routes")}
+    with engine.begin() as conn:
+        for col in Base.metadata.tables["routes"].columns:
+            if col.name not in have and col.server_default is not None:
+                ddl = CreateColumn(col).compile(dialect=engine.dialect)
+                conn.exec_driver_sql(f"ALTER TABLE routes ADD COLUMN {ddl}")
 
 
 def get_db() -> Iterator[Session]:

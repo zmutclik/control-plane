@@ -33,7 +33,10 @@ Pusat konfigurasi **Traefik multi-VM** dengan **agent otomatis** dan **sync DNS*
    Traefik secara atomik.
 5. **Server langsung sync DNS.** Setiap hostname route dibuatkan record:
    - **Pi-hole** (`dns_internal`, default aktif): menuju IP internal VM
-   - **Cloudflare** (`dns_public`, default mati): menuju IP publik VM, bisa *proxied*
+   - **Cloudflare**, dipilih per route (default tidak dibuat):
+     - **Private** (`dns_private`): menuju IP internal VM, tanpa proxy. Traefik hanya menerima pengunjung dari
+       `CP_PRIVATE_RANGES` (LAN + Tailscale), kecuali `private_restrict` dimatikan
+     - **Publik** (`dns_public`): menuju IP publik VM, bisa *proxied*
 6. **Tetap jalan saat server mati.** Traefik memakai file config terakhir yang sudah ditulis agent.
 
 ### Keamanan DNS (pola external-dns)
@@ -62,13 +65,36 @@ labels:
 
 # Pengaturan DNS per container
   - control-plane.dns.internal=true   # Pi-hole  (default true)
-  - control-plane.dns.public=true     # Cloudflare (default false)
+  - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas public)
+  - control-plane.private.restrict=true  # route private hanya untuk LAN/Tailscale (default true)
+  - control-plane.dns.public=true     # Cloudflare ke IP publik (default false)
   - control-plane.dns.proxied=true    # awan oranye Cloudflare
 ```
 
 Cara backend dihubungi (otomatis, berurutan):
 `network_mode: host` → IP container di network Traefik (`CP_DOCKER_NETWORK`, default `proxy`)
 → port yang di-publish di IP host → IP container di network lain.
+
+## Sertifikat Let's Encrypt lewat Cloudflare
+
+1. Menu **Sertifikat** > **Atur Cloudflare**, isi API token (izin Zone:Read + DNS:Edit, hanya untuk domain terkait).
+2. **Minta Let's Encrypt**, isi domain (mis. `*.rsud.id, rsud.id`), lalu centang node tujuannya.
+
+Verifikasi memakai DNS-01, jadi server tidak perlu bisa diakses dari internet. Perpanjangan otomatis berjalan
+saat sisa masa berlaku tinggal sepertiga. Permintaan yang gagal dicoba lagi dengan jeda 1 sampai 24 jam.
+Token dari UI tidak mengelola record DNS kecuali pilihan itu dinyalakan di halaman Cloudflare.
+
+## Sertifikat sendiri (mis. wildcard Sectigo)
+
+Menu **Sertifikat** > **Unggah sertifikat**, lalu isi sertifikat domain, CA bundle, dan private key.
+
+- Route HTTPS memakai sertifikat yang hostname-nya cocok. `*.rs.id` mencakup `app.rs.id`, tetapi tidak
+  `rs.id` atau `a.b.rs.id`. Bila semua hostname tercakup, `certResolver` (Let's Encrypt) tidak dipakai.
+- Private key hanya dikirim ke node yang dicentang dan punya route yang cocok. Node yang mendaftar ulang
+  kehilangan izin ini sampai dicentang lagi.
+- Perpanjangan: buka sertifikatnya, ganti filenya. Traefik memuatnya tanpa restart.
+- Dashboard memberi peringatan mulai 30 hari sebelum kedaluwarsa.
+- Pakai HTTPS atau VPN antara browser, server, dan agent, karena private key melewati koneksi itu.
 
 ## Coba di lab (satu mesin)
 
@@ -96,7 +122,8 @@ cd deploy/node
 cp .env.example .env      # CP_SERVER_URL + CP_ENROLL_TOKEN (sama dengan server)
 docker compose up -d --build
 ```
-Aplikasi di VM cukup join network `proxy` (`networks: {proxy: {external: true}}`) dan diberi label.
+VM tidak menyimpan file config: route, middleware, dan sertifikat diatur di server. Port 80 dan 443 VM harus
+kosong. Aplikasi cukup diberi label atau dibuatkan route di UI, tanpa perlu ikut network khusus.
 Node muncul otomatis di dashboard server.
 
 > Taruh server di belakang HTTPS (mis. Traefik di VM A) karena token dikirim di header.
@@ -109,13 +136,16 @@ Node muncul otomatis di dashboard server.
 | `CP_ADMIN_USER` / `CP_ADMIN_PASSWORD` | `admin` / `change-me` | Login UI & Admin API |
 | `CP_ENROLL_TOKEN` | `change-me-enroll` | Token pendaftaran semua agent |
 | `CP_AUTO_APPROVE` | `true` | `false` = node baru *pending* sampai di-approve |
+| `CP_SECRET_KEY` | kosong | Mengenkripsi private key sertifikat di database. Server menolak start bila nilainya berubah |
 | `CP_DEFAULT_ENTRYPOINTS` | `websecure` | Entrypoint default route |
-| `CP_DEFAULT_CERT_RESOLVER` | kosong | mis. `letsencrypt` |
+| `CP_DEFAULT_CERT_RESOLVER` | kosong | Hanya bila Traefik Anda punya resolver sendiri. Sertifikat Let's Encrypt dari menu Sertifikat tidak memerlukannya |
 | `CP_DNS_SYNC_INTERVAL` | `60` | Detik (sync juga langsung jalan saat config berubah) |
 | `CP_DNS_DRY_RUN` | `false` | Hanya catat rencana |
 | `CP_DNS_DELETE_STALE` | `true` | Hapus record milik control-plane yang tak dipakai |
 | `CP_DNS_ADOPT_EXISTING` | `false` | Ambil alih record manual yang bentrok |
 | `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit |
+| `CP_ACME_DIRECTORY` | Let's Encrypt produksi | Ganti ke URL staging untuk percobaan |
+| `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
 | `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
 
@@ -165,13 +195,18 @@ server/app/
   main.py          FastAPI app + worker DNS
   models.py        Node, Container, Route, Middleware, DnsRecord, AuditLog
   labels.py        parser label docker -> route
+  certs.py         validasi, pencocokan, dan enkripsi sertifikat sendiri
+  cert_ops.py      simpan/hapus sertifikat (dipakai API & UI)
+  acme_client.py   klien Let's Encrypt (DNS-01)
+  acme_worker.py   permintaan + perpanjangan otomatis
+  app_settings.py  pengaturan dari UI (token Cloudflare, terenkripsi)
   traefik.py       builder dynamic config per node
   inventory.py     terima laporan agent, sinkron route label
   route_ops.py     create/edit/delete route (dipakai API & UI)
   api/agent.py     register / report / config / wait (long-poll)
   api/admin.py     Admin API
   dns/             cloudflare.py, pihole.py, sync.py (rekonsiliasi)
-  web/             Web UI (Jinja2)
+  web/             Web UI (Jinja2 + static/app.css, app.js; tanpa build frontend)
 agent/cp_agent/    agent (docker collector, sync loop, penulis file Traefik)
 deploy/            compose untuk lab, server, node
 tests/             pytest (unit + end-to-end agent ↔ server)

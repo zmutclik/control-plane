@@ -3,13 +3,13 @@ import asyncio
 
 from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import SessionLocal, get_db
-from ..inventory import apply_report, audit, node_config
-from ..models import Node
+from ..inventory import apply_report, audit, node_config, refresh_node_config
+from ..models import Node, acme_order_nodes, certificate_nodes
 from ..schemas import ConfigOut, RegisterIn, RegisterOut, ReportIn, ReportOut
 from ..security import hash_token, new_token, require_enroll_token, require_node
 from ..traefik import config_hash
@@ -31,6 +31,12 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
         # agent kehilangan token (mis. volume dihapus) -> token baru, status tetap
         node.token_hash = hash_token(token)
         audit(db, f"agent:{body.name}", "node.reregister", "token diganti")
+        # Siapa pun yang punya enroll token bisa mendaftar ulang dengan nama ini, jadi private key
+        # sertifikat tidak boleh ikut terkirim sampai admin mengizinkan node ini lagi.
+        db.execute(delete(acme_order_nodes).where(acme_order_nodes.c.node_id == node.id))
+        if db.execute(delete(certificate_nodes).where(certificate_nodes.c.node_id == node.id)).rowcount:
+            audit(db, f"agent:{body.name}", "certificate.revoked", f"izin sertifikat {node.name} dicabut")
+            refresh_node_config(db, node)
     db.commit()
     return RegisterOut(node_id=node.id, token=token, status=node.status)
 
