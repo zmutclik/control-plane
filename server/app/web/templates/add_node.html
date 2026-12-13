@@ -1,19 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Tambah node - control-plane{% endblock %}
 {% block content %}
-<div class="head"><div><p class="crumb"><a href="/">Node</a> / Tambah node</p><h1>Tambah node</h1><p>Pasang agent di VM, lalu VM itu mendaftar sendiri.</p></div></div>
+<div class="head"><div><p class="crumb"><a href="/">Node</a> / Tambah node</p><h1>Tambah node</h1><p>Jalankan satu perintah di VM, lalu VM itu mendaftar sendiri.</p></div></div>
 <ol class="steps">
-<li class="stack"><h2>Siapkan VM</h2><p>Pasang Docker, salin repo control-plane ke VM, dan pastikan port 80 dan 443 kosong.</p></li>
-<li class="stack"><h2>Isi pengaturan agent</h2><p>Buat file <code>deploy/node/.env</code>. <code>CP_NODE_NAME</code> harus berbeda di tiap VM, karena nama yang sama mengambil alih node lama.</p>
-<div class="copy"><pre tabindex="0">CP_SERVER_URL={{ server_url }}
-CP_ENROLL_TOKEN=GANTI_DENGAN_TOKEN
-CP_NODE_NAME=vm-b
-CP_INTERVAL=15</pre><button type="button" class="btn small" data-copy>Salin</button></div>
-<p class="mute">Token ada di <code>CP_ENROLL_TOKEN</code> pada pengaturan server.</p></li>
-<li class="stack"><h2>Jalankan</h2>
-<div class="copy"><pre tabindex="0">cd deploy/node
-docker compose up -d --build</pre><button type="button" class="btn small" data-copy>Salin</button></div></li>
+<li class="stack"><h2>Jalankan di VM baru</h2><p>Port 80 dan 443 VM harus kosong. Docker dipasang otomatis bila belum ada.</p>
+<div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
+<p class="mute">Skrip akan meminta token, yaitu isi <code>CP_ENROLL_TOKEN</code> pada pengaturan server.</p></li>
 <li class="stack"><h2>Periksa</h2><p>Node muncul di <a href="/">daftar node</a> dalam beberapa detik.{% if not s.auto_approve %} Setujui node itu.{% endif %} Bila tidak, lihat log agent:</p>
 <div class="copy"><pre tabindex="0">docker logs cp-agent</pre><button type="button" class="btn small" data-copy>Salin</button></div></li>
 </ol>
+<h2>Nama node dan pembaruan</h2>
+<p>Nama node mengikuti hostname VM dan harus berbeda di tiap VM, karena nama yang sama mengambil alih node lama. Untuk menentukan sendiri:</p>
+<div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo CP_NODE_NAME=vm-b sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
+<p class="mute">Untuk memperbarui agent, jalankan lagi perintah pertama. Pengaturan lama tetap dipakai.</p>
 {% endblock %}

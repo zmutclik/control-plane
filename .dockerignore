@@ -1,0 +1,9 @@
+# Dipakai saat membangun image server (context = root repo)
+*
+!server/app
+!server/requirements.txt
+!agent/Dockerfile
+!agent/requirements.txt
+!agent/cp_agent
+!deploy/node/docker-compose.yml
+**/__pycache__

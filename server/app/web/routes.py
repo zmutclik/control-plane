@@ -21,6 +21,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..dns import sync as dns_sync
 from ..dns.cloudflare import CloudflareProvider
+from ..installer import public_url
 from ..inventory import audit, node_config, refresh_node_config
 from ..labels import hosts_from_rule
 from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
@@ -146,7 +147,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 @router.get("/ui/add-node")
 def add_node(request: Request):
     return templates.TemplateResponse(request, "add_node.html", {
-        "server_url": str(request.base_url).rstrip("/"), "s": get_settings(),
+        "server_url": public_url(request), "s": get_settings(),
     })
 
 

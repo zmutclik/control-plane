@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import __version__
+from . import __version__, installer
 from .acme_worker import AcmeWorker
 from .api import admin, agent
 from .auth import ensure_session_key
@@ -49,6 +49,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="control-plane", version=__version__, lifespan=lifespan)
 app.include_router(agent.router)
 app.include_router(admin.router)
+app.include_router(installer.router)
 app.include_router(login.router)
 app.include_router(web.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "web" / "static"), name="static")
