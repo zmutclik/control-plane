@@ -236,12 +236,13 @@ def expose_container(
 @router.post("/ui/nodes/{node_id}/routes")
 def add_manual_route(
     node_id: int, name: str = Form(...), hostnames: str = Form(...), target_url: str = Form(...),
-    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
+    skip_tls_verify: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     """Route ke layanan non-docker (mis. SIMRS di VM lain): target_url langsung."""
     try:
         create_route(db, RouteCreate(node_id=node_id, name=name.strip(), hostnames=_csv(hostnames),
-                                     target_url=target_url.strip(), **_cf_fields(cf_target)), user)
+                                     target_url=target_url.strip(), skip_tls_verify=skip_tls_verify,
+                                     **_cf_fields(cf_target)), user)
     except ValidationError as e:
         return _back(f"/ui/nodes/{node_id}?error=" + quote(str(_err(e))))
     except HTTPException as e:
@@ -283,6 +284,7 @@ def route_save(
     container_port: str = Form(""), scheme: str = Form("http"), entrypoints: str = Form(""),
     middlewares: str = Form(""), cert_resolver: str = Form(""), priority: str = Form(""),
     tls: bool = Form(False), enabled: bool = Form(False), pass_host_header: bool = Form(False),
+    skip_tls_verify: bool = Form(False),
     dns_internal: bool = Form(False), cf_target: str = Form("none"), private_restrict: bool = Form(False),
     dns_proxied: str = Form(""),
     db: Session = Depends(get_db), user: str = Depends(require_login),
@@ -296,7 +298,7 @@ def route_save(
             container_port=int(container_port) if container_port.strip().isdigit() else None,
             scheme=scheme, entrypoints=_csv(entrypoints), middlewares=_csv(middlewares),
             cert_resolver=cert_resolver.strip(), priority=int(priority) if priority.strip().lstrip("-").isdigit() else None,
-            tls=tls, enabled=enabled, pass_host_header=pass_host_header,
+            tls=tls, enabled=enabled, pass_host_header=pass_host_header, skip_tls_verify=skip_tls_verify,
             dns_internal=dns_internal, private_restrict=private_restrict, **_cf_fields(cf_target),
             dns_proxied={"": None, "true": True, "false": False}.get(dns_proxied),
         )

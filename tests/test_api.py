@@ -177,3 +177,22 @@ def test_host_url_uses_node_port():
     assert url({"http_port": 8080, "https_port": 443}) == "https://a.b/x"
     for bad in (None, "8443", "@evil.com", True, 0, 70000):  # agent lama, atau isi laporan yang aneh
         assert url({"https_port": bad}) == "https://a.b/x"
+
+
+def test_skip_tls_verify_only_for_chosen_https_route(client):
+    token = register(client)
+    assert 'name="skip_tls_verify" value="true" checked' in client.get("/ui/nodes/1", auth=ADMIN).text
+    for name, url, skip in (("pve", "https://10.0.0.9:8006", "true"), ("nas", "https://10.0.0.8", ""),
+                            ("web", "http://10.0.0.7", "true")):
+        r = client.post("/ui/nodes/1/routes", auth=ADMIN, follow_redirects=False, data={
+            "name": name, "hostnames": f"{name}.rs.local", "target_url": url, **({"skip_tls_verify": skip} if skip else {})})
+        assert "error" not in r.headers["location"]
+    http = get_config(client, token)["config"]["http"]
+    assert {n for n, s in http["services"].items() if "serversTransport" in s["loadBalancer"]} == {"pve"}
+    transport = http["services"]["pve"]["loadBalancer"]["serversTransport"]
+    assert http["serversTransports"] == {transport: {"insecureSkipVerify": True}}
+
+    pve = next(r for r in client.get("/api/routes", auth=ADMIN).json() if r["name"] == "pve")
+    client.post(f"/ui/routes/{pve['id']}", auth=ADMIN, data={
+        "rule": pve["rule"], "target_url": pve["target_url"], "enabled": "true"})
+    assert "serversTransports" not in get_config(client, token)["config"]["http"]

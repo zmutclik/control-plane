@@ -111,6 +111,7 @@
 <div class="field"><label for="u-name">Nama route</label><input type="text" id="u-name" name="name" required autofocus autocomplete="off" pattern="[A-Za-z0-9_\-]+" title="Huruf, angka, strip, atau garis bawah" placeholder="lis"></div>
 <div class="field"><label for="u-host">Hostname</label><input type="text" id="u-host" name="hostnames" required autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="lis.rs.local"><p class="hint">Pisahkan dengan koma bila lebih dari satu.</p></div>
 <div class="field"><label for="u-url">Alamat tujuan</label><input type="text" id="u-url" name="target_url" required autocomplete="off" pattern="\s*https?://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"><p class="hint">Harus bisa dijangkau dari VM {{ node.name }}.</p></div>
+<label class="check"><input type="checkbox" name="skip_tls_verify" value="true" checked><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa, jadi pakai hanya di jaringan yang dipercaya.</span></span></label>
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
 {% endblock %}

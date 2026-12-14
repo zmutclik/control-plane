@@ -14,6 +14,8 @@ from .validate import why_unsendable
 
 # Nama middleware bawaan; definisi dari admin atau label dengan nama ini diabaikan
 PRIVATE_MIDDLEWARE = "cp-private-only"
+# serversTransport untuk route dengan skip_tls_verify
+INSECURE_TRANSPORT = "cp-skip-tls-verify"
 
 
 def resolve_target(route: Route, node: Node, containers: dict[str, Container]) -> str | None:
@@ -94,6 +96,8 @@ def build_config(
         lb: dict[str, Any] = {"servers": [{"url": url}]}
         if not r.pass_host_header:
             lb["passHostHeader"] = False
+        if r.skip_tls_verify and url.startswith("https://"):
+            lb["serversTransport"] = INSECURE_TRANSPORT
         services[r.name] = {"loadBalancer": lb}
 
     middlewares: dict[str, Any] = {}
@@ -114,6 +118,8 @@ def build_config(
         http["services"] = services
     if middlewares:
         http["middlewares"] = middlewares
+    if any("serversTransport" in s["loadBalancer"] for s in services.values()):
+        http["serversTransports"] = {INSECURE_TRANSPORT: {"insecureSkipVerify": True}}
     cfg: dict[str, Any] = {"http": http} if http else {}
     if used:
         # Traefik menerima isi PEM langsung, jadi config dan sertifikat terpasang dalam satu penulisan file

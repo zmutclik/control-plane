@@ -128,6 +128,8 @@ class Route(Base):
     container_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     scheme: Mapped[str] = mapped_column(String(10), default="http")
     pass_host_header: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Tujuan https dengan sertifikat buatan sendiri (mis. Proxmox): Traefik tidak memeriksa sertifikatnya
+    skip_tls_verify: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     # DNS
     dns_internal: Mapped[bool] = mapped_column(Boolean, default=True)   # -> Pi-hole
