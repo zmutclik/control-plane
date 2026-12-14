@@ -1,0 +1,63 @@
+"""Teks UI yang harus sesuai dengan keadaan sebenarnya."""
+from datetime import timedelta
+
+from app.config import get_settings
+from app.db import SessionLocal
+from app.dns import sync as dns_sync
+from app.models import Certificate, utcnow
+from conftest import ADMIN, container, register, report
+
+
+def _node(client):
+    h = register(client)
+    report(client, h, [container("web", {"control-plane.host": "a.rs.local", "control-plane.port": "80"})])
+    return client.get("/api/nodes", auth=ADMIN).json()[0]["id"]
+
+
+def test_failed_sync_is_not_reported_as_success(client, monkeypatch):
+    bad = dns_sync.SyncResult()
+    bad.errors = ["[pihole] a.rs.local: timeout"]
+    s = get_settings()
+    monkeypatch.setattr(s, "pihole_url", "http://pihole")
+    monkeypatch.setattr(s, "pihole_password", "x")
+    monkeypatch.setattr(dns_sync, "last_result", bad)
+    monkeypatch.setattr(dns_sync, "run_sync", lambda db: bad)
+    page = client.post("/ui/dns/sync", auth=ADMIN).text
+    assert "Sync DNS bermasalah" in page and "Sync DNS selesai." not in page and ">Bermasalah<" in page
+    monkeypatch.setattr(dns_sync, "run_sync", lambda db: dns_sync.SyncResult())
+    assert "Sync DNS selesai." in client.post("/ui/dns/sync", auth=ADMIN).text
+
+
+def test_validation_error_has_no_library_prefix(client):
+    page = client.post(f"/ui/nodes/{_node(client)}", auth=ADMIN,
+                       data={"status": "approved", "internal_ip_override": "abc"}).text
+    assert "bukan alamat IP yang benar" in page and "Value error" not in page
+
+
+def test_route_delete_text_follows_dns_settings(client, monkeypatch):
+    nid = _node(client)
+    client.post(f"/ui/nodes/{nid}/routes", auth=ADMIN,
+                data={"name": "lis", "hostnames": "lis.rs.local", "target_url": "http://10.0.0.5"})
+    rid = next(r["id"] for r in client.get("/api/routes", auth=ADMIN).json() if r["name"] == "lis")
+    assert "dihapus setelah sekitar 10 menit" in client.get(f"/ui/routes/{rid}", auth=ADMIN).text
+    monkeypatch.setattr(get_settings(), "dns_delete_stale", False)
+    assert "tidak dihapus otomatis" in client.get(f"/ui/routes/{rid}", auth=ADMIN).text
+
+
+def test_expired_certificate_has_no_negative_days(client):
+    with SessionLocal() as db:
+        c = Certificate(name="lama", cert_pem="x", key_pem="x", domains=["a.rs.local"], issuer="CA", fingerprint="f",
+                        not_before=utcnow() - timedelta(days=90), not_after=utcnow() - timedelta(days=3),
+                        chain_complete=True)
+        db.add(c)
+        db.commit()
+        cid = c.id
+    page = client.get(f"/ui/certificates/{cid}", auth=ADMIN).text
+    assert "(sudah kedaluwarsa)" in page and "hari lagi" not in page
+
+
+def test_pages_render(client):
+    nid = _node(client)
+    for url in ("/", "/ui/add-node", f"/ui/nodes/{nid}", "/ui/dns", "/ui/certificates", "/ui/certificates/new",
+                "/ui/certificates/cloudflare", "/ui/certificates/letsencrypt", "/ui/backup", "/ui/audit"):
+        assert client.get(url, auth=ADMIN).status_code == 200, url

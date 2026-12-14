@@ -16,6 +16,7 @@ services:
       CP_DNS_SYNC_INTERVAL: "20"
       CP_PIHOLE_URL: http://pihole
       CP_PIHOLE_PASSWORD: pihole123
+      CP_PIHOLE_DOMAINS: rs.local
     volumes: ["cp-data:/srv/data"]
     networks: [proxy]
 

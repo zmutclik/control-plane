@@ -59,7 +59,7 @@ def resolve_claim(db: Session, node: Node, claim: str, approve: bool, actor: str
         # Private key sertifikat tidak ikut terkirim sampai admin mencentang node ini lagi
         db.execute(delete(acme_order_nodes).where(acme_order_nodes.c.node_id == node.id))
         if db.execute(delete(certificate_nodes).where(certificate_nodes.c.node_id == node.id)).rowcount:
-            audit(db, actor, "certificate.revoked", f"izin sertifikat {node.name} dicabut")
+            audit(db, actor, "certificate.revoked", f"sertifikat ditarik dari {node.name}")
         db.expire_all()
     audit(db, actor, "node.claim.approve" if approve else "node.claim.reject", f"{node.name} dari {node.claim_from or '-'}")
     node.claim_token_hash = node.claim_from = ""

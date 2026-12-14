@@ -40,6 +40,7 @@ Buka `.env`, lalu isi:
 | `CP_ENROLL_TOKEN` | Kode untuk mendaftarkan VM baru. Buat dengan `openssl rand -hex 32` |
 | `CP_SECRET_KEY` | Kunci pengaman data. Buat dengan perintah yang sama, tetapi nilainya harus berbeda |
 | `CP_PIHOLE_URL`, `CP_PIHOLE_PASSWORD` | Alamat dan password Pi-hole. Kosongkan keduanya bila tidak dipakai |
+| `CP_PIHOLE_DOMAINS` | Domain yang boleh didaftarkan ke Pi-hole lewat label container, misalnya `rs.local`. Kosong = label tidak mendaftarkan apa pun |
 
 Server tidak mau jalan bila isian password, token, atau kunci masih memakai nilai contoh atau kosong. Yang boleh kosong hanya password `operator`.
 
@@ -70,12 +71,14 @@ lagi perintah yang sama.
 
 ![Halaman satu node: alamat tiap aplikasi dan statusnya](docs/ui-node.png)
 
-Alamat otomatis didaftarkan ke Pi-hole bila Pi-hole sudah diatur. Bila juga ingin memakai Cloudflare, pilih salah satu:
+Alamat yang dibuat di sini otomatis didaftarkan ke Pi-hole bila Pi-hole sudah diatur. Alamat dari label container hanya
+didaftarkan bila domainnya ada di `CP_PIHOLE_DOMAINS`. Bila juga ingin memakai Cloudflare, pilih salah satu:
 
 - **Private**: memakai domain Anda, tetapi hanya bisa dibuka dari jaringan internal atau Tailscale.
 - **Publik**: bisa dibuka dari internet. Isi dulu IP publik di pengaturan node.
 
-Untuk keduanya, hubungkan dulu Cloudflare dan nyalakan DNS-nya di menu **Sertifikat** > **Cloudflare** > **Atur**.
+Untuk keduanya, isi dulu `CP_CLOUDFLARE_API_TOKEN` di `.env`, lalu jalankan lagi `docker compose up -d`.
+Cara membuat tokennya ada di menu **Sertifikat** > **Cloudflare**.
 
 Alamat juga bisa ditulis sebagai label di Docker Compose. Lihat [label yang didukung](docs/teknis.md#label-yang-didukung).
 
@@ -93,7 +96,7 @@ Alamat juga bisa ditulis sebagai label di Docker Compose. Lihat [label yang didu
 
 Buka menu **Sertifikat**, lalu pilih salah satu:
 
-- **Minta Let's Encrypt**: gratis dan diperpanjang otomatis. Hubungkan dulu Cloudflare di halaman yang sama.
+- **Minta Let's Encrypt**: gratis dan diperpanjang otomatis. Isi dulu `CP_CLOUDFLARE_API_TOKEN` di `.env`.
 - **Unggah sertifikat**: untuk sertifikat yang Anda beli. Peringatan muncul mulai 30 hari sebelum masa berlakunya habis.
 
 ## Akun

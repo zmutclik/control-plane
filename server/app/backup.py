@@ -63,7 +63,7 @@ def restore_blocker() -> str:
     from .db import engine
 
     if engine.dialect.name != "sqlite":
-        return "Impor hanya mendukung SQLite. Untuk PostgreSQL pakai pg_restore."
+        return "Pemulihan hanya mendukung SQLite. Untuk PostgreSQL pakai pg_restore."
     if _fernet() is None:
         return "Isi CP_SECRET_KEY di .env dengan kunci yang dipakai saat cadangan dibuat, lalu jalankan ulang server."
     return ""
@@ -91,7 +91,7 @@ def _load(data: bytes) -> sqlite3.Connection:
         init_db(mem)
         for name, table in tables.items():
             if set(table.columns.keys()) - {c["name"] for c in inspect(mem).get_columns(name)}:
-                raise BackupError("Cadangan dibuat oleh versi yang terlalu lama untuk diimpor.")
+                raise BackupError("Cadangan dibuat oleh versi yang terlalu lama untuk dipulihkan.")
         with mem.connect() as c:
             for column in (Certificate.key_pem, AppSetting.value):
                 for stored in c.scalars(select(column)):
@@ -126,7 +126,9 @@ def restore_backup(data: bytes, actor: str) -> Path:
 
     Pemanggil tidak boleh sedang memegang transaksi database. Bila gagal, data lama tetap utuh.
     """
+    from .app_settings import purge_cloudflare
     from .auth import ensure_session_key
+    from .config import get_settings
     from .db import SessionLocal, engine
     from .inventory import audit, refresh_all_nodes
     from .models import AcmeOrder
@@ -141,7 +143,7 @@ def restore_backup(data: bytes, actor: str) -> Path:
         try:
             safety = _save_safety_copy()
         except OSError as e:
-            raise BackupError(f"Data sekarang tidak bisa disalin dulu, jadi impor dibatalkan: {e.strerror}") from None
+            raise BackupError(f"Data sekarang tidak bisa disalin dulu, jadi pemulihan dibatalkan: {e.strerror}") from None
         deadline = time.monotonic() + _BUSY_SECONDS
 
         def give_up(status: int, *_) -> None:
@@ -155,6 +157,7 @@ def restore_backup(data: bytes, actor: str) -> Path:
             raise BackupError(f"Database tidak bisa diganti: {e}") from None
         with SessionLocal() as db:
             ensure_session_key(db)
+            purge_cloudflare(db, get_settings())  # cadangan lama masih bisa berisi token
             audit(db, actor, "backup.restore", f"data sebelumnya disimpan di {safety}")
             refresh_all_nodes(db, actor)
             db.commit()

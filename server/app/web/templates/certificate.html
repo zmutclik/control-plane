@@ -11,11 +11,11 @@
 
 {% if c %}<section class="panel"><div class="panel-body"><dl class="facts">
 <div><dt>Domain</dt><dd>{{ c.domains|join(', ') }}</dd></div><div><dt>Penerbit</dt><dd>{{ c.issuer or '-' }}</dd></div>
-<div><dt>Berlaku sampai</dt><dd>{{ c.not_after.strftime('%Y-%m-%d') }} ({{ days_left(c) }} hari lagi)</dd></div>
+<div><dt>Berlaku sampai</dt><dd>{{ c.not_after.strftime('%Y-%m-%d') }} ({{ 'sudah kedaluwarsa' if days_left(c) < 0 else '%d hari lagi'|format(days_left(c)) }})</dd></div>
 <div><dt>CA bundle</dt><dd>{{ 'Lengkap' if c.chain_complete else 'Belum ada, sebagian HP akan menolak' }}</dd></div>
 <div><dt>Sidik jari SHA-256</dt><dd><code>{{ c.fingerprint }}</code></dd></div></dl></div></section>
 {% if routes %}<section class="panel"><div class="panel-head"><h2>Route yang cocok</h2></div><ul class="log plain">
-{% for x in routes %}<li><a href="/ui/routes/{{ x.route.id }}">{{ x.route.name }}</a> di {{ x.route.node.name }}{% if not x.allowed %}: <span style="color:var(--warn)">node belum dicentang</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}{% endif %}
+{% for x in routes %}<li><a href="/ui/routes/{{ x.route.id }}">{{ x.route.name }}</a> di {{ x.route.node.name }}{% if not x.allowed %}: <span style="color:var(--warn)">belum dikirim ke node ini</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}{% endif %}
 
 <form method="post" enctype="multipart/form-data" class="stack" style="gap:20px">
 {% set files %}<div class="fields">

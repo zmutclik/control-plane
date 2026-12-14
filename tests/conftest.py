@@ -11,6 +11,7 @@ os.environ["CP_ADMIN_PASSWORD"] = "secret"
 os.environ["CP_OPERATOR_PASSWORD"] = "secret-op"
 os.environ["CP_ENROLL_TOKEN"] = "enroll-123"
 os.environ["CP_SECRET_KEY"] = "kunci"
+os.environ["CP_PIHOLE_DOMAINS"] = "rs.local, rsud.id, rsud.go.id"
 os.environ["CP_DNS_SYNC_INTERVAL"] = "3600"
 
 import pytest  # noqa: E402

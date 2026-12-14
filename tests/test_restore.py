@@ -54,7 +54,7 @@ def test_restore_replaces_everything_and_agents_follow(client, folder):
     r = upload(client, data)
     assert r.status_code == 303 and r.headers["location"] == "/?ok=restored"
     assert names(client) == ["vm-a"] and get_config(client, token) == old_config
-    assert "Cadangan diimpor" in client.get("/?ok=restored").text  # sesi tetap berlaku
+    assert "Cadangan dipulihkan" in client.get("/?ok=restored").text  # sesi tetap berlaku
     with SessionLocal() as db:
         assert db.query(AuditLog).filter_by(action="backup.restore", actor="admin").count() == 1
     with sqlite3.connect(engine.url.database) as c:

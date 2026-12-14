@@ -1,6 +1,6 @@
 """Admin API (HTTP Basic atau sesi login UI). Dokumentasi interaktif: /docs"""
 from fastapi import APIRouter, Depends, HTTPException, Path
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from ..auth import require_admin, require_login
@@ -8,7 +8,7 @@ from ..cert_ops import delete_certificate, save_certificate
 from ..certs import CertError
 from ..db import get_db
 from ..config import get_settings
-from ..dns.sync import hostname_conflicts, move_hostname, run_sync
+from ..dns.sync import SyncBusy, hostname_conflicts, move_hostname, sync_now
 from ..inventory import audit, node_config, refresh_all_nodes, refresh_node_config, resolve_claim
 from ..models import AuditLog, Certificate, Container, DnsRecord, Middleware, Node, Route
 from ..route_ops import create_route, delete_route, patch_route, reset_route
@@ -19,6 +19,12 @@ from ..schemas import (
 from ..traefik import redact_config
 
 router = APIRouter(prefix="/api", tags=["admin"])
+
+
+def _rows(db: Session, query: Select) -> list:
+    rows = list(db.scalars(query))
+    db.commit()  # lepaskan koneksi, lihat get_db
+    return rows
 
 
 def _node(db: Session, node_id: int) -> Node:
@@ -38,7 +44,7 @@ def _route(db: Session, route_id: int) -> Route:
 # ---------- nodes ----------
 @router.get("/nodes", response_model=list[NodeOut])
 def list_nodes(db: Session = Depends(get_db), _: str = Depends(require_login)):
-    return list(db.scalars(select(Node).order_by(Node.name)))
+    return _rows(db, select(Node).order_by(Node.name))
 
 
 @router.patch("/nodes/{node_id}", response_model=NodeOut)
@@ -82,7 +88,7 @@ def list_containers(node_id: int | None = None, db: Session = Depends(get_db), _
     q = select(Container).order_by(Container.node_id, Container.name)
     if node_id is not None:
         q = q.where(Container.node_id == node_id)
-    return list(db.scalars(q))
+    return _rows(db, q)
 
 
 # ---------- routes ----------
@@ -91,7 +97,7 @@ def list_routes(node_id: int | None = None, db: Session = Depends(get_db), _: st
     q = select(Route).order_by(Route.node_id, Route.name)
     if node_id is not None:
         q = q.where(Route.node_id == node_id)
-    return list(db.scalars(q))
+    return _rows(db, q)
 
 
 @router.post("/routes", response_model=RouteOut, status_code=201)
@@ -118,7 +124,7 @@ def reset_label_route(route_id: int, db: Session = Depends(get_db), user: str = 
 # ---------- middlewares (global) ----------
 @router.get("/middlewares", response_model=list[MiddlewareOut])
 def list_middlewares(db: Session = Depends(get_db), _: str = Depends(require_login)):
-    return list(db.scalars(select(Middleware).order_by(Middleware.name)))
+    return _rows(db, select(Middleware).order_by(Middleware.name))
 
 
 @router.put("/middlewares/{name}", response_model=MiddlewareOut)
@@ -151,7 +157,7 @@ def delete_middleware(name: str, db: Session = Depends(get_db), user: str = Depe
 # ---------- sertifikat milik sendiri ----------
 @router.get("/certificates", response_model=list[CertificateOut])
 def list_certificates(db: Session = Depends(get_db), _: str = Depends(require_login)):
-    return list(db.scalars(select(Certificate).order_by(Certificate.name)))
+    return _rows(db, select(Certificate).order_by(Certificate.name))
 
 
 @router.put("/certificates/{name}", response_model=CertificateOut)
@@ -180,13 +186,15 @@ def remove_certificate(name: str, db: Session = Depends(get_db), user: str = Dep
 # ---------- DNS ----------
 @router.get("/dns/records", response_model=list[DnsRecordOut])
 def list_dns(db: Session = Depends(get_db), _: str = Depends(require_login)):
-    return list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
+    return _rows(db, select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name))
 
 
 @router.get("/dns/conflicts", response_model=list[HostnameConflictOut])
 def list_dns_conflicts(db: Session = Depends(get_db), _: str = Depends(require_login)):
     """Node yang meminta hostname milik node lain."""
-    return hostname_conflicts(db, get_settings())
+    conflicts = hostname_conflicts(db, get_settings())
+    db.commit()  # lepaskan koneksi, lihat get_db
+    return conflicts
 
 
 @router.post("/dns/move")
@@ -198,7 +206,10 @@ def move_dns(body: HostnameMoveIn, db: Session = Depends(get_db), user: str = De
 
 @router.post("/dns/sync", response_model=SyncOut)
 def sync_dns_now(db: Session = Depends(get_db), _: str = Depends(require_login)):
-    res = run_sync(db)
+    try:
+        res = sync_now(db)
+    except SyncBusy as e:
+        raise HTTPException(409, str(e)) from None
     return SyncOut(dry_run=res.dry_run, actions=res.actions, errors=res.errors)
 
 

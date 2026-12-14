@@ -41,4 +41,5 @@ def require_node(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "token node tidak dikenal")
     if node.status == "disabled":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "node dinonaktifkan")
+    db.commit()  # lepaskan koneksi, lihat get_db
     return node

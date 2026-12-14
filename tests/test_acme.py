@@ -1,26 +1,29 @@
-"""Cloudflare dari UI dan sertifikat Let's Encrypt (CA dan Cloudflare ditiru)."""
+"""Token Cloudflare dari env dan sertifikat Let's Encrypt (CA dan Cloudflare ditiru)."""
 from datetime import timedelta
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from conftest import ADMIN, approve_claim, container, get_config, register, report
 from test_certs import APP, issue, key_pem, pem
 
-from app import acme_worker, app_settings
+from app import acme_worker, app_settings, backup
 from app.acme_client import AcmeError
 from app.config import get_settings
 from app.db import SessionLocal
+from app.dns import cloudflare
 from app.dns.cloudflare import CloudflareProvider
 from app.dns.sync import build_providers
+from app.main import app
 from app.models import AcmeOrder, AppSetting, Certificate, utcnow
-from app.web import routes
 
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
-    monkeypatch.setattr(routes, "_check_cloudflare", lambda token: ["rs.id"])
+    monkeypatch.setattr(cloudflare, "token_zones", lambda token: ["rs.id"])
+    monkeypatch.setattr(get_settings(), "cloudflare_api_token", "tok-rahasia")
     monkeypatch.setattr(acme_worker._trigger, "set", lambda: None)  # worker dijalankan manual di tes
     monkeypatch.setattr(get_settings(), "secret_key", "rahasia")
 
@@ -39,42 +42,71 @@ def ca(days=90):
 
 
 def request_cert(client, **kw):
-    assert post(client, "/ui/certificates/cloudflare", token="tok-rahasia").status_code == 303
     r = post(client, "/ui/certificates/letsencrypt", **{"domains": "*.rs.id, rs.id", "agree": "true", "nodes": "1", **kw})
     assert r.status_code == 303, r.text
 
 
-def test_token_is_encrypted_hidden_and_not_used_for_dns(client, db):
-    assert post(client, "/ui/certificates/cloudflare", token="tok-rahasia").status_code == 303
-    assert "tok-rahasia" not in db.get(AppSetting, app_settings.CF_TOKEN).value
-    for url in ("/ui/certificates", "/ui/certificates/cloudflare", "/ui/audit", "/ui/dns"):
-        assert "tok-rahasia" not in client.get(url, auth=ADMIN).text
-    # menyimpan token untuk sertifikat tidak boleh diam-diam mengubah DNS publik
-    assert build_providers(get_settings(), db) == []
-    post(client, "/ui/certificates/cloudflare", dns_sync_on="true")
-    db.expire_all()
-    assert [p.name for p in build_providers(get_settings(), db)] == ["cloudflare"]
-    post(client, "/ui/certificates/cloudflare/delete")
-    db.expire_all()
-    assert build_providers(get_settings(), db) == []
+def test_token_only_from_env_and_never_shown(client, monkeypatch):
+    for url in ("/ui/certificates", "/ui/certificates/cloudflare", "/ui/certificates/letsencrypt", "/ui/audit", "/ui/dns"):
+        assert "tok-rahasia" not in client.get(url).text
+    assert post(client, "/ui/certificates/cloudflare", token="x").status_code == 422  # tidak ada lagi form token
+    assert [p.name for p in build_providers(get_settings())] == ["cloudflare"]
+    monkeypatch.setattr(get_settings(), "cloudflare_dns_sync", False)
+    assert build_providers(get_settings()) == []
 
 
-def test_bad_token_not_saved(client, db, monkeypatch):
+def _old_token(db):
+    app_settings.put(db, "cloudflare_token", "tok-lama", secret=True)
+    app_settings.put(db, "cloudflare_zones", '["rs.id"]')
+    app_settings.put(db, "cloudflare_dns_sync", "1")
+    db.commit()
+
+
+def _old_rows(db):
+    db.expire_all()
+    return list(db.scalars(select(AppSetting.key).where(AppSetting.key.like("cloudflare%"))))
+
+
+def test_old_token_purged_on_start(db, monkeypatch):
+    _old_token(db)
+    monkeypatch.setattr(get_settings(), "cloudflare_api_token", "")
+    with TestClient(app):
+        assert len(_old_rows(db)) == 3  # env belum diisi: jangan hilangkan satu-satunya salinan
+        assert build_providers(get_settings()) == []
+    monkeypatch.setattr(get_settings(), "cloudflare_api_token", "t")
+    with TestClient(app):
+        assert _old_rows(db) == []
+
+
+def test_old_token_purged_after_restore(client, db, monkeypatch, tmp_path):
+    monkeypatch.setattr(backup, "_data_folder", lambda: tmp_path)
+    _old_token(db)
+    data = backup.create_backup()[1]
+    db.close()
+    backup.restore_backup(data, "admin")
+    assert _old_rows(db) == []
+
+
+def test_bad_token_is_reported(client, db, monkeypatch):
     def fail(_):
         raise RuntimeError("Invalid API Token")
-    monkeypatch.setattr(routes, "_check_cloudflare", fail)
-    r = post(client, "/ui/certificates/cloudflare", token="salah")
+    monkeypatch.setattr(cloudflare, "token_zones", fail)
+    for url in ("/ui/certificates/cloudflare", "/ui/certificates/letsencrypt"):
+        r = client.get(url)
+        assert r.status_code == 200 and "Invalid API Token" in r.text
+    r = post(client, "/ui/certificates/letsencrypt", domains="a.rs.id", agree="true")
     assert r.status_code == 422 and "Invalid API Token" in r.text
-    assert db.get(AppSetting, app_settings.CF_TOKEN) is None
+    assert db.get(AcmeOrder, 1) is None
 
 
-def test_request_validation(client):
+def test_request_validation(client, monkeypatch):
     url = "/ui/certificates/letsencrypt"
-    assert "belum diatur" in post(client, url, domains="a.rs.id", agree="true").text
-    post(client, "/ui/certificates/cloudflare", token="t")
     assert "belum disetujui" in post(client, url, domains="a.rs.id").text
     assert "bukan nama domain" in post(client, url, domains="https://a.rs.id", agree="true").text
     assert "tidak bisa mengelola" in post(client, url, domains="a.lain.org", agree="true").text
+    monkeypatch.setattr(get_settings(), "cloudflare_api_token", "")
+    r = post(client, url, domains="a.rs.id", agree="true")
+    assert r.status_code == 422 and "belum terhubung" in r.text
 
 
 def test_issue_deliver_and_renew(client, db):
@@ -145,24 +177,19 @@ def test_cloudflare_txt_record():
     assert seen[2][:2] == ("DELETE", "/v4/zones/z1/dns_records/r1")
 
 
-def test_dns_page_distinguishes_connected_from_missing(client):
+def test_pages_show_token_and_dns_state(client, monkeypatch):
     report(client, register(client, "vm-a"), [container("app", {**APP, "control-plane.dns.public": "true"})])
-    assert "Hubungkan Cloudflare" in client.get("/ui/dns", auth=ADMIN).text
-    post(client, "/ui/certificates/cloudflare", token="t")
-    page = client.get("/ui/dns", auth=ADMIN).text
-    assert "Token sudah terhubung" in page and "Hubungkan Cloudflare" not in page
-    post(client, "/ui/certificates/cloudflare", dns_sync_on="true")
-    assert "Belum dibuat untuk app" in client.get("/ui/dns", auth=ADMIN).text
-
-
-def test_cloudflare_page_shows_token_saved_and_dns_state(client):
     url = "/ui/certificates/cloudflare"
-    page = client.get(url, auth=ADMIN).text
-    assert "Belum diatur" in page and "Cara membuat token" in page and "Ganti token" not in page
-    post(client, url, token="t")
-    page = client.get(url, auth=ADMIN).text
-    assert "Token tersimpan" in page and "Ganti token" in page and ">Mati<" in page
-    assert "DNS mati" in client.get("/ui/dns", auth=ADMIN).text
-    post(client, url, dns_sync_on="true")
-    assert ">Menyala<" in client.get(url, auth=ADMIN).text
-    assert "DNS menyala" in client.get("/ui/dns", auth=ADMIN).text
+    page = client.get(url).text
+    assert "Terhubung" in page and "rs.id" in page and ">Aktif<" in page
+    assert "Belum dibuat untuk app" in client.get("/ui/dns").text
+
+    monkeypatch.setattr(get_settings(), "cloudflare_dns_sync", False)
+    assert ">Mati<" in client.get(url).text
+    page = client.get("/ui/dns").text
+    assert ">Mati<" in page and "Hubungkan Cloudflare" not in page
+
+    monkeypatch.setattr(get_settings(), "cloudflare_api_token", "")
+    page = client.get(url).text
+    assert "Belum diatur" in page and "Cara menghubungkan" in page
+    assert "Hubungkan Cloudflare" in client.get("/ui/dns").text

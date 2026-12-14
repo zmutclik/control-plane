@@ -1,7 +1,7 @@
 """Pengaturan yang diisi lewat UI dan disimpan di database. Nilai rahasia dienkripsi."""
 from __future__ import annotations
 
-import json
+import logging
 
 from sqlalchemy.orm import Session
 
@@ -9,10 +9,11 @@ from .certs import decrypt_key, encrypt_key
 from .config import Settings
 from .models import AppSetting
 
-CF_TOKEN = "cloudflare_token"
-CF_ZONES = "cloudflare_zones"          # daftar zone saat token diperiksa, untuk ditampilkan
-CF_DNS_SYNC = "cloudflare_dns_sync"    # "1" = token UI juga dipakai untuk record DNS route
+# Dulu token Cloudflare diisi lewat UI. Sekarang hanya dari CP_CLOUDFLARE_API_TOKEN, sisanya dihapus
+_OLD_CLOUDFLARE = ("cloudflare_token", "cloudflare_zones", "cloudflare_dns_sync")
 ACME_EMAIL = "acme_email"
+
+log = logging.getLogger(__name__)
 
 
 def get(db: Session, key: str, default: str = "") -> str:
@@ -26,23 +27,15 @@ def put(db: Session, key: str, value: str, secret: bool = False) -> None:
     db.add(row)
 
 
-def drop(db: Session, *keys: str) -> None:
-    for key in keys:
-        if row := db.get(AppSetting, key):
-            db.delete(row)
-
-
-def cloudflare_cert_token(db: Session, s: Settings) -> str:
-    """Token untuk challenge sertifikat: yang diisi di UI, atau dari env."""
-    return get(db, CF_TOKEN) or s.cloudflare_api_token
-
-
-def cloudflare_dns_token(db: Session, s: Settings) -> str:
-    """Token untuk sync record publik. Token UI hanya dipakai bila admin menyalakannya."""
-    if get(db, CF_DNS_SYNC) == "1" and (token := get(db, CF_TOKEN)):
-        return token
-    return s.cloudflare_api_token
-
-
-def cloudflare_zones(db: Session) -> list[str]:
-    return json.loads(get(db, CF_ZONES, "[]"))
+def purge_cloudflare(db: Session, s: Settings) -> bool:
+    """Hapus token Cloudflare lama dari database. Ditunda selama env kosong, supaya token satu-satunya tidak hilang."""
+    rows = [row for key in _OLD_CLOUDFLARE if (row := db.get(AppSetting, key))]
+    if not rows:
+        return False
+    if not s.cloudflare_api_token:
+        log.warning("Token Cloudflare di database tidak dipakai lagi. Isi CP_CLOUDFLARE_API_TOKEN di .env, "
+                    "lalu jalankan lagi server; token lama dihapus setelah itu.")
+        return False
+    for row in rows:
+        db.delete(row)
+    return True

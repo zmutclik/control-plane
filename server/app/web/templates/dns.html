@@ -8,16 +8,18 @@
 
 {% if s.dns_dry_run %}<div class="note warn"><div><b>Mode simulasi aktif.</b> Tidak ada perubahan yang diterapkan sampai <code>CP_DNS_DRY_RUN=false</code> di server.</div></div>{% endif %}
 
+{% if blocked %}<div class="note warn"><div><b>{{ blocked|length }} hostname dari label tidak didaftarkan ke Pi-hole</b> karena domainnya tidak ada di <code>CP_PIHOLE_DOMAINS</code>: {{ blocked[:10]|join(', ') }}{{ ', dan lainnya' if blocked|length > 10 }}. Tambahkan domainnya di server, atau edit route-nya di sini bila hanya satu.</div></div>{% endif %}
+
 {% for c in conflicts %}
 <div class="note warn"><div><b>{{ c.name }}</b> ({{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}[c.provider] }}) milik node {{ c.owner_name }}, tetapi juga diminta node {{ c.node_name }}. Pindahkan hanya bila aplikasinya memang pindah.</div>
 <form method="post" action="/ui/dns/move"><input type="hidden" name="provider" value="{{ c.provider }}"><input type="hidden" name="name" value="{{ c.name }}"><input type="hidden" name="node_id" value="{{ c.node_id }}"><button class="btn small">Pindahkan ke {{ c.node_name }}</button></form></div>
 {% endfor %}
 
 <section class="panel"><div class="scroll"><table class="cards"><thead><tr><th>Penyedia</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>
-<tr><td class="name">Pi-hole</td><td data-l="Status"><span class="st {{ 'ok' if pihole }}">{{ 'Terpasang' if pihole else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">{% if pihole %}{{ s.pihole_url }}{% else %}Isi <code>CP_PIHOLE_URL</code> dan <code>CP_PIHOLE_PASSWORD</code> di server.{% endif %}</span></td></tr>
-<tr><td class="name">Cloudflare</td><td data-l="Status"><span class="st {{ 'ok' if cf }}">{{ 'DNS menyala' if cf else 'DNS mati' if cf_state.ready else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">
+<tr><td class="name">Pi-hole</td><td data-l="Status"><span class="st {{ 'bad' if pihole and 'pihole' in failing else 'ok' if pihole }}">{{ 'Bermasalah' if pihole and 'pihole' in failing else 'Aktif' if pihole else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">{% if pihole %}{{ s.pihole_url }}{% else %}Isi <code>CP_PIHOLE_URL</code> dan <code>CP_PIHOLE_PASSWORD</code> di server.{% endif %}</span></td></tr>
+<tr><td class="name">Cloudflare</td><td data-l="Status"><span class="st {{ 'bad' if cf and 'cloudflare' in failing else 'ok' if cf }}">{{ 'Bermasalah' if cf and 'cloudflare' in failing else 'Aktif' if cf else 'Mati' if cf_state.ready else 'Belum diatur' }}</span></td><td data-l="Keterangan"><span class="mute">
 {%- if cf %}{% set missing = cf_routes|rejectattr('cf_ip')|list %}{% if not cf_routes %}Belum ada route yang memintanya. Pilih Private atau Publik di halaman route.{% elif missing %}Belum dibuat untuk {{ missing|map(attribute='name')|join(', ') }}. Isi dulu IP di Pengaturan node.{% else %}Untuk route {{ cf_routes|map(attribute='name')|join(', ') }}.{% endif %}
-{%- elif cf_state.ready %}Token sudah terhubung, tetapi hanya untuk sertifikat. <a href="/ui/certificates/cloudflare">Nyalakan</a>
+{%- elif cf_state.ready %}Token hanya dipakai untuk sertifikat. Hapus <code>CP_CLOUDFLARE_DNS_SYNC=false</code> di server untuk menyalakannya.
 {%- else %}<a href="/ui/certificates/cloudflare">Hubungkan Cloudflare</a>{% endif %}</span></td></tr>
 </tbody></table></div></section>
 

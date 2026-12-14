@@ -43,6 +43,9 @@ Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ad
 
 - Hanya record yang **dibuat control-plane** (tercatat di tabel `dns_records`) yang boleh diubah
   atau dihapus. Record buatan manual **tidak pernah disentuh** (kecuali `CP_DNS_ADOPT_EXISTING=true`).
+- Label container hanya bisa mendaftarkan hostname ke Pi-hole untuk domain di `CP_PIHOLE_DOMAINS`. **Saat upgrade dari
+  versi tanpa setelan ini, isi dulu domainnya.** Bila tidak, record Pi-hole yang berasal dari label dihapus setelah
+  `CP_DNS_DELETE_DELAY`. Hostname yang tertahan terlihat di halaman **DNS**.
 - Satu hostname dimiliki **satu node**. Node lain yang memintanya lewat label tidak mengubah DNS sampai admin
   menekan **Pindahkan** di halaman **DNS**. Route yang dibuat di server boleh mengambil alih bila node lama sudah
   tidak memakai hostname itu.
@@ -68,7 +71,7 @@ labels:
   - control-plane.port=3000           # opsional bila container hanya punya 1 port
 
 # Pengaturan DNS per container
-  - control-plane.dns.internal=true   # Pi-hole  (default true)
+  - control-plane.dns.internal=true   # Pi-hole  (default true, domainnya harus ada di CP_PIHOLE_DOMAINS)
   - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas public)
   - control-plane.private.restrict=true  # route private hanya untuk LAN/Tailscale (default true)
   - control-plane.dns.public=true     # Cloudflare ke IP publik (default false)
@@ -81,12 +84,17 @@ Cara backend dihubungi (otomatis, berurutan):
 
 ## Sertifikat Let's Encrypt lewat Cloudflare
 
-1. Menu **Sertifikat** > **Atur Cloudflare**, isi API token (izin Zone:Read + DNS:Edit, hanya untuk domain terkait).
+1. Isi `CP_CLOUDFLARE_API_TOKEN` di `.env` (izin Zone:Read + DNS:Edit, hanya untuk domain terkait), jalankan ulang
+   server, lalu periksa hasilnya di menu **Sertifikat** > **Cloudflare**.
 2. **Minta Let's Encrypt**, isi domain (mis. `*.rsud.id, rsud.id`), lalu centang node tujuannya.
 
 Verifikasi memakai DNS-01, jadi server tidak perlu bisa diakses dari internet. Perpanjangan otomatis berjalan
 saat sisa masa berlaku tinggal sepertiga. Permintaan yang gagal dicoba lagi dengan jeda 1 sampai 24 jam.
-Token dari UI tidak mengelola record DNS kecuali pilihan itu dinyalakan di halaman Cloudflare.
+Token itu juga mengelola record DNS route Private/Publik, kecuali `CP_CLOUDFLARE_DNS_SYNC=false`.
+
+Token tidak disimpan di database dan tidak ikut cadangan. Token yang dulu diisi lewat UI tidak dipakai lagi, dan
+dihapus dari database saat server start dengan `CP_CLOUDFLARE_API_TOKEN` terisi. Cadangan lama masih memuatnya
+(terenkripsi), jadi sebaiknya buat token baru lalu cabut yang lama di Cloudflare.
 
 ## Sertifikat sendiri (mis. wildcard Sectigo)
 
@@ -182,7 +190,7 @@ Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hany
 Memulihkan lewat web: login sebagai admin, buka menu **Cadangan**, lalu unggah file `.db.gz.enc` asli.
 - Semua data diganti isi cadangan tanpa menghentikan server. Config Traefik dan DNS langsung mengikuti.
 - `CP_SECRET_KEY` harus sama dengan saat cadangan dibuat. Untuk server baru, isi dulu kunci lama di `.env`.
-- Data sebelumnya disimpan sebagai `sebelum-impor-*.db.gz.enc` di folder data (5 terakhir). File itu bisa diimpor lagi.
+- Data sebelumnya disimpan sebagai `sebelum-impor-*.db.gz.enc` di folder data (5 terakhir). File itu bisa dipulihkan lagi.
 - Saat pindah server, matikan server lama dulu supaya keduanya tidak mengelola DNS yang sama.
 
 Memulihkan manual: buka cadangannya, hentikan server, lalu ganti file database (hapus juga `*.db-wal` dan `*.db-shm` yang lama).
@@ -209,10 +217,12 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_AUDIT_KEEP_DAYS` | `365` | Riwayat yang lebih tua dihapus. `0` = disimpan selamanya |
 | `CP_DNS_ADOPT_EXISTING` | `false` | Ambil alih record manual yang bentrok |
 | `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit |
+| `CP_CLOUDFLARE_DNS_SYNC` | `true` | `false` = token hanya untuk sertifikat, record DNS tidak dikelola |
 | `CP_ACME_DIRECTORY` | Let's Encrypt produksi | Ganti ke URL staging untuk percobaan |
 | `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
 | `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
+| `CP_PIHOLE_DOMAINS` | kosong | Domain (beserta subdomainnya) yang boleh didaftarkan ke Pi-hole lewat label, dipisah koma. Kosong = label tidak mendaftarkan apa pun. Route yang dibuat atau diedit di server tidak dibatasi |
 | `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
 | `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
 
@@ -231,6 +241,9 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 
 ## API
 
+Ukuran isi request dibatasi 2 MB (impor cadangan: file 50 MB). Yang lebih besar ditolak dengan kode 413, termasuk laporan
+agent. Batasnya ada di `MAX_BODY` (`server/app/main.py`).
+
 Dokumentasi interaktif tersedia di `http://<server>:8040/docs` setelah login ke UI. Contoh:
 
 ```bash
@@ -246,7 +259,7 @@ curl -u admin:PASS -X POST http://cp:8040/api/routes -H 'Content-Type: applicati
 curl -u admin:PASS -X PUT http://cp:8040/api/middlewares/secure-headers -H 'Content-Type: application/json' \
   -d '{"config":{"headers":{"stsSeconds":31536000,"frameDeny":true}}}'
 
-curl -u admin:PASS -X POST http://cp:8040/api/dns/sync     # sync DNS sekarang
+curl -u admin:PASS -X POST http://cp:8040/api/dns/sync     # sync DNS sekarang (409 bila sync lain sedang berjalan)
 ```
 
 ## Development
@@ -271,7 +284,7 @@ server/app/
   cert_ops.py      simpan/hapus sertifikat (dipakai API & UI)
   acme_client.py   klien Let's Encrypt (DNS-01)
   acme_worker.py   permintaan + perpanjangan otomatis
-  app_settings.py  pengaturan dari UI (token Cloudflare, terenkripsi)
+  app_settings.py  pengaturan yang disimpan di database
   backup.py        cadangan SQLite terenkripsi + impor
   telegram.py      bot Telegram (status, node, peringatan, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru

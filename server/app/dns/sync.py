@@ -7,6 +7,8 @@
 Aturan aman:
   * Record buatan manual (tidak ada di tabel) TIDAK pernah diubah/dihapus,
     kecuali CP_DNS_ADOPT_EXISTING=true.
+  * Label container hanya boleh menerbitkan ke Pi-hole untuk domain di CP_PIHOLE_DOMAINS. (Cloudflare sudah
+    dibatasi oleh domain yang bisa dikelola token.)
   * Satu hostname dimiliki satu node (tabel hostname_owners). Node lain tidak bisa merebutnya lewat label.
   * Record milik control-plane yang tidak dipakai lagi dihapus bila CP_DNS_DELETE_STALE=true, setelah
     CP_DNS_DELETE_DELAY detik, supaya container yang sedang dibuat ulang tidak kehilangan DNS-nya.
@@ -21,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
+import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -33,7 +36,8 @@ from .base import DesiredRecord, DnsProvider
 log = logging.getLogger(__name__)
 
 _trigger = threading.Event()
-_owner_lock = threading.Lock()  # worker dan tombol sync bisa berjalan bersamaan
+_owner_lock = threading.Lock()  # sync dan pemindahan hostname oleh admin bisa berjalan bersamaan
+_sync_lock = threading.RLock()  # hanya satu sync pada satu waktu, karena selama sync satu koneksi database terpakai
 # (provider, hostname, tipe) -> sejak kapan record tidak dipakai. Sengaja tidak disimpan di database: setelah server
 # restart hitungannya mulai lagi, jadi tidak ada yang dihapus sebelum agent sempat melapor.
 _unused_since: dict[tuple[str, str, str], float] = {}
@@ -53,17 +57,20 @@ class SyncResult:
     applied: set[str] = field(default_factory=set)  # bagian dari actions yang benar-benar mengubah provider
 
 
+class SyncBusy(RuntimeError):
+    pass
+
+
 last_result: SyncResult | None = None
 
 
-def build_providers(s: Settings, db: Session) -> list[DnsProvider]:
-    from ..app_settings import cloudflare_dns_token
+def build_providers(s: Settings) -> list[DnsProvider]:
     from .cloudflare import CloudflareProvider
     from .pihole import PiholeProvider
 
     providers: list[DnsProvider] = []
-    if token := cloudflare_dns_token(db, s):
-        providers.append(CloudflareProvider(token, ttl=s.cloudflare_ttl))
+    if s.cloudflare_dns_on:
+        providers.append(CloudflareProvider(s.cloudflare_api_token, ttl=s.cloudflare_ttl))
     if s.pihole_url and s.pihole_password:
         providers.append(PiholeProvider(s.pihole_url, s.pihole_password, verify_tls=s.pihole_verify_tls))
     return providers
@@ -75,6 +82,7 @@ class Claim:
     node: Node
     record: DesiredRecord
     trusted: bool  # route dibuat atau diedit pengguna di server, bukan hanya dari label container
+    allowed: bool = True  # False: domainnya tidak boleh diterbitkan lewat label. Hanya dipakai untuk mencatat pemilik
 
 
 @dataclass(frozen=True)
@@ -88,19 +96,23 @@ class HostnameConflict:
 
 
 def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
-    """provider -> hostname -> permintaan, paling banyak satu per node."""
+    """provider -> hostname -> permintaan, paling banyak satu per node.
+
+    Urut id node, sehingga node yang lebih dulu terdaftar menang bila seri. Nama node dipilih agent sendiri.
+    """
     out: dict[str, dict[str, list[Claim]]] = {"pihole": {}, "cloudflare": {}}
 
     def put(provider: str, node: Node, r: Route, rec: DesiredRecord) -> None:
         claims = out[provider].setdefault(rec.name, [])
         trusted = r.source == "manual" or r.overridden
+        allowed = trusted or provider != "pihole" or s.pihole_allows(rec.name)
         for i, c in enumerate(claims):
             if c.node is node:  # beberapa route satu node: isi record dari route pertama
-                claims[i] = replace(c, trusted=c.trusted or trusted)
+                claims[i] = replace(c, trusted=c.trusted or trusted, allowed=c.allowed or allowed)
                 return
-        claims.append(Claim(node, rec, trusted))
+        claims.append(Claim(node, rec, trusted, allowed))
 
-    nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)
+    nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)
                        .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
     for node in nodes:
         ip_int = node.effective_internal_ip
@@ -134,15 +146,20 @@ def _resolve(db: Session, s: Settings) -> tuple[dict[tuple[str, str], Claim], li
     winners: dict[tuple[str, str], Claim] = {}
     conflicts: list[HostnameConflict] = []
     for provider, hosts in _claims(db, s).items():
-        for host, claims in hosts.items():
+        for host, all_claims in hosts.items():
+            # Yang tidak boleh terbit tidak menghalangi yang boleh. Bila semuanya tidak boleh, pemiliknya tetap dicatat,
+            # supaya hostname internal ini tidak diterbitkan ke Cloudflare oleh node lain.
+            claims = [c for c in all_claims if c.allowed] or all_claims
             key = (provider, host)
             owner = owners.get(key)
             trusted = [c for c in claims if c.trusted]
             if owner is not None:
                 win = next((c for c in claims if c.node.id == owner), None) or next(iter(trusted), None)
             else:
-                # Upgrade dari versi tanpa catatan pemilik: yang IP-nya sedang terpasang dianggap pemilik
-                win = next((c for c in claims if c.record.content == current.get(key)), None) or next(iter(trusted), None)
+                # Pemilik sudah dihapus, atau upgrade dari versi tanpa catatan pemilik. Route di server didahulukan,
+                # karena IP dilaporkan node sendiri. Setelah itu yang IP-nya sedang terpasang dianggap pemilik.
+                installed = [c for c in claims if c.record.content == current.get(key)]
+                win = next(iter([c for c in installed if c.trusted] or trusted or installed), None)
                 if win is None:
                     # Hostname internal milik node lain tidak boleh diterbitkan ke publik oleh node ini, dan sebaliknya
                     others = {v for (p, h), v in owners.items() if h == host and p != provider}
@@ -152,8 +169,13 @@ def _resolve(db: Session, s: Settings) -> tuple[dict[tuple[str, str], Claim], li
             if win is not None:
                 winners[key], owner = win, win.node.id
             conflicts += [HostnameConflict(provider, host, c.node.id, c.node.name, names.get(owner, ""))
-                          for c in claims if c is not win]
+                          for c in claims if c is not win and c.allowed]
     return winners, conflicts
+
+
+def blocked_hostnames(db: Session, s: Settings) -> list[str]:
+    """Hostname dari label yang tidak diterbitkan ke Pi-hole karena domainnya tidak ada di CP_PIHOLE_DOMAINS."""
+    return sorted(h for h, claims in _claims(db, s)["pihole"].items() if not any(c.allowed for c in claims))
 
 
 def hostname_conflicts(db: Session, s: Settings) -> list[HostnameConflict]:
@@ -187,7 +209,8 @@ def desired_records(db: Session, s: Settings) -> dict[str, dict[tuple[str, str],
     winners, conflicts = _resolve(db, s)
     for (provider, host), c in winners.items():
         _set_owner(db, provider, host, c.node.id)
-        out[provider][(host, c.record.type)] = c.record
+        if c.allowed:
+            out[provider][(host, c.record.type)] = c.record
     for x in conflicts:
         log.warning("[%s] %s milik node %s, permintaan node %s menunggu admin", x.provider, x.name, x.owner_name, x.node_name)
     return out
@@ -204,8 +227,11 @@ def reconcile(
     managed = {(m.name, m.type): m for m in db.scalars(select(DnsRecord).where(DnsRecord.provider == pname))}
 
     def act(msg: str) -> str:
-        res.actions.append(f"[{pname}] {'(dry-run) ' if s.dns_dry_run else ''}{msg}")
+        res.actions.append(f"[{pname}] {'(simulasi) ' if s.dns_dry_run else ''}{msg}")
         return res.actions[-1]
+
+    for key in desired:
+        _unused_since.pop((pname, *key), None)
 
     for key, d in sorted(desired.items()):
         try:
@@ -218,7 +244,7 @@ def reconcile(
                 if m is None and not s.dns_adopt_existing:
                     continue  # record manual yang kebetulan sama: jangan dicatat sebagai milik control-plane
                 if m is None:
-                    line = act(f"adopt {d.name} -> {d.content}")
+                    line = act(f"ambil alih {d.name} -> {d.content}")
                     if not s.dns_dry_run:
                         res.applied.add(line)
                         db.add(DnsRecord(provider=pname, name=d.name, type=d.type, content=d.content,
@@ -227,15 +253,15 @@ def reconcile(
                     m.content, m.proxied, m.external_id = d.content, d.proxied, same[0].external_id
                 continue
             if existing and m is None and not s.dns_adopt_existing:
-                act(f"SKIP {d.name}: sudah ada record manual ({existing[0].content}), tidak diubah")
+                act(f"dilewati {d.name}: sudah ada record manual ({existing[0].content}), tidak diubah")
                 continue
             if existing:
                 target = next((e for e in existing if m and e.external_id == m.external_id), existing[0])
-                line = act(f"update {d.name}: {target.content} -> {d.content}")
+                line = act(f"ubah {d.name}: {target.content} -> {d.content}")
                 if not s.dns_dry_run:
                     ext = provider.update(target, d)
             else:
-                line = act(f"create {d.name} -> {d.content}{' (proxied)' if d.proxied else ''}")
+                line = act(f"buat {d.name} -> {d.content}{' (lewat proxy)' if d.proxied else ''}")
                 if not s.dns_dry_run:
                     ext = provider.create(d)
             if not s.dns_dry_run:
@@ -245,6 +271,8 @@ def reconcile(
                                      proxied=d.proxied, external_id=ext))
                 else:
                     m.content, m.proxied, m.external_id = d.content, d.proxied, ext
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            raise  # penyedia tidak terjangkau: jangan menunggu lagi untuk setiap record
         except Exception as e:  # satu record gagal tidak menghentikan yang lain
             res.errors.append(f"[{pname}] {d.name}: {e}")
             log.exception("DNS %s %s gagal", pname, d.name)
@@ -255,7 +283,6 @@ def reconcile(
     for key, m in sorted(managed.items()):
         timer = (pname, *key)
         if key in desired:
-            _unused_since.pop(timer, None)
             continue
         now = time.monotonic()
         unused = now - _unused_since.setdefault(timer, now)
@@ -264,7 +291,7 @@ def reconcile(
             act(f"tunda hapus {m.name} ({m.content}): tidak dipakai, dihapus setelah {s.dns_delete_delay} detik")
             continue
         try:
-            line = act(f"delete {m.name} ({m.content})")
+            line = act(f"hapus {m.name} ({m.content})")
             if s.dns_dry_run:
                 continue
             for e in provider.get(m.name, m.type):
@@ -273,9 +300,21 @@ def reconcile(
             db.delete(m)
             res.applied.add(line)
             _unused_since.pop(timer, None)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            raise
         except Exception as e:
-            res.errors.append(f"[{pname}] delete {m.name}: {e}")
+            res.errors.append(f"[{pname}] hapus {m.name}: {e}")
             log.exception("DNS delete %s gagal", m.name)
+
+
+def sync_now(db: Session) -> SyncResult:
+    """Sync atas permintaan pengguna. Ditolak bila sync lain sedang berjalan, supaya permintaan tidak menumpuk."""
+    if not _sync_lock.acquire(blocking=False):
+        raise SyncBusy("sync DNS lain sedang berjalan")
+    try:
+        return run_sync(db)
+    finally:
+        _sync_lock.release()
 
 
 def run_sync(
@@ -283,11 +322,16 @@ def run_sync(
     s: Settings | None = None,
     providers: list[DnsProvider] | None = None,
 ) -> SyncResult:
+    with _sync_lock:  # worker menunggu giliran di sini, sebelum memakai koneksi database
+        return _run_sync(db, s, providers)
+
+
+def _run_sync(db: Session, s: Settings | None, providers: list[DnsProvider] | None) -> SyncResult:
     global last_result
     s = s or get_settings()
     res = SyncResult(dry_run=s.dns_dry_run)
     own = providers is None
-    providers = build_providers(s, db) if own else providers
+    providers = build_providers(s) if own else providers
     try:
         with _owner_lock:
             desired = desired_records(db, s)
@@ -296,9 +340,9 @@ def run_sync(
             try:
                 reconcile(db, p, desired.get(p.name, {}), s, res)
             except Exception as e:
-                res.errors.append(f"[{p.name}] {e}")
+                res.errors.append(f"[{p.name}] {str(e) or type(e).__name__}")
                 log.exception("provider %s gagal", p.name)
-        # Rencana, SKIP, dan error yang sama berulang di setiap sync, jadi cukup dicatat saat pertama muncul
+        # Rencana, record yang dilewati, dan error yang sama berulang di setiap sync, jadi cukup dicatat saat pertama muncul
         seen = {*last_result.actions, *last_result.errors} if last_result else set()
         news = [x for x in res.actions + res.errors if x in res.applied or x not in seen]
         if news:

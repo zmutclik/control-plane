@@ -1,14 +1,17 @@
 """control-plane server: pusat konfigurasi Traefik + sync DNS (Cloudflare & Pi-hole)."""
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import __version__, installer
+from . import __version__, app_settings, installer
 from .acme_worker import AcmeWorker
 from .api import admin, agent
 from .auth import ensure_session_key, require_login
@@ -16,6 +19,7 @@ from .certs import decrypt_key
 from .config import get_settings, require_own_secrets
 from .db import SessionLocal, init_db
 from .dns.sync import DnsSyncWorker
+from .inventory import audit
 from .models import AppSetting, Certificate
 from .telegram import TelegramBot
 from .web import login
@@ -37,6 +41,9 @@ async def lifespan(_: FastAPI):
         for stored in db.scalars(select(AppSetting.value)):
             decrypt_key(stored)
         ensure_session_key(db)
+        if app_settings.purge_cloudflare(db, s):
+            audit(db, "server", "cloudflare.purge", "token di database dihapus, sekarang dari CP_CLOUDFLARE_API_TOKEN")
+            db.commit()
     worker = DnsSyncWorker(SessionLocal, s.dns_sync_interval)
     worker.start()
     acme = AcmeWorker(SessionLocal)
@@ -51,7 +58,11 @@ async def lifespan(_: FastAPI):
     worker.stop()
 
 
-app = FastAPI(title="control-plane", version=__version__, lifespan=lifespan,
+# Isi request dibaca sebelum login diperiksa, jadi ukurannya harus dibatasi di sini.
+# Cukup untuk laporan node dengan ratusan container. Impor cadangan punya batas sendiri.
+MAX_BODY = 2 * 1024 * 1024
+
+app = FastAPI(title="control-plane", version=__version__, lifespan=lifespan, max_body_size=MAX_BODY,
               openapi_url=None, docs_url=None, redoc_url=None)  # bawaannya terbuka untuk umum, diganti di bawah
 app.include_router(agent.router)
 app.include_router(admin.router)
@@ -59,6 +70,12 @@ app.include_router(installer.router)
 app.include_router(login.router)
 app.include_router(web.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "web" / "static"), name="static")
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, e: RequestValidationError):
+    """Sama seperti bawaan FastAPI, tetapi ditulis sebagai ASCII: isian yang ditolak bisa tidak sah sebagai UTF-8."""
+    return Response(json.dumps({"detail": jsonable_encoder(e.errors())}), 422, media_type="application/json")
 
 
 @app.get("/healthz", include_in_schema=False)

@@ -5,7 +5,7 @@ from conftest import ADMIN, container, get_config, register, report
 from sqlalchemy import create_engine, text
 
 from app import db as app_db
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.dns.sync import desired_records
 from app.traefik import PRIVATE_MIDDLEWARE
 
@@ -68,13 +68,9 @@ def test_api_targets_are_exclusive(client, db):
     assert r["dns_private"] and not r["dns_public"]
 
 
-def test_dns_page_explains_missing_request(client):
+def test_dns_page_explains_missing_request(client, monkeypatch):
     report(client, register(client), [container("app", {"control-plane.host": "app.rs.id"})])
-    from app import app_settings
-    with app_db.SessionLocal() as s:
-        app_settings.put(s, app_settings.CF_TOKEN, "t")
-        app_settings.put(s, app_settings.CF_DNS_SYNC, "1")
-        s.commit()
+    monkeypatch.setattr(get_settings(), "cloudflare_api_token", "t")
     assert "Belum ada route yang memintanya" in client.get("/ui/dns", auth=ADMIN).text
     save(client, cf_target="private")
     assert "Untuk route app" in client.get("/ui/dns", auth=ADMIN).text

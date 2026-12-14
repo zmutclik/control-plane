@@ -70,7 +70,7 @@ def test_sync_creates_updates_deletes(client, db):
     node = client.get("/api/nodes", auth=ADMIN).json()[0]
     client.patch(f"/api/nodes/{node['id']}", auth=ADMIN, json={"internal_ip_override": "10.0.0.99"})
     res = run_sync(db, s, [pi, cf])
-    assert any("update app.rs.local" in a for a in res.actions)
+    assert any("ubah app.rs.local" in a for a in res.actions)
     assert {r.content for r in pi.records.values() if r.name == "app.rs.local"} == {"10.0.0.99"}
 
     # container hilang -> record milik control-plane dihapus, record manual tetap
@@ -85,7 +85,7 @@ def test_conflict_with_manual_record_skipped(client, db):
     pi = FakeProvider("pihole")
     pi.create(DesiredRecord("app.rs.local", "10.1.1.1"))
     res = run_sync(db, Settings(), [pi])
-    assert any("SKIP app.rs.local" in a for a in res.actions)
+    assert any("dilewati app.rs.local" in a for a in res.actions)
     assert [r.content for r in pi.records.values() if r.name == "app.rs.local"] == ["10.1.1.1"]
 
 
@@ -93,7 +93,7 @@ def test_dry_run_changes_nothing(client, db):
     _setup(client)
     pi = FakeProvider("pihole")
     res = run_sync(db, Settings(dns_dry_run=True), [pi])
-    assert res.actions and all("(dry-run)" in a for a in res.actions)
+    assert res.actions and all("(simulasi)" in a for a in res.actions)
     assert pi.records == {} and db.query(DnsRecord).count() == 0
 
 
@@ -122,7 +122,7 @@ def test_recreated_container_keeps_dns(client, db, monkeypatch):
     sync([], 0)
     sync([], 599)
     assert list(pi.records) == ["id1"]
-    assert sync([], 1).applied == {"[pihole] delete app.rs.local (10.0.0.11)"}
+    assert sync([], 1).applied == {"[pihole] hapus app.rs.local (10.0.0.11)"}
     assert pi.records == {} and db.query(DnsRecord).count() == 0
 
 
@@ -136,7 +136,7 @@ def test_repeated_results_logged_once(client, db):
     pi.create(DesiredRecord("app.rs.local", "10.1.1.1"))
     for _ in range(3):
         run_sync(db, Settings(), [pi])
-    assert len(_dns_audit(db)) == 2 and "SKIP" in _dns_audit(db)[1]
+    assert len(_dns_audit(db)) == 2 and "dilewati" in _dns_audit(db)[1]
 
     # gagal terus: rencana dan error-nya dicatat sekali
     pi.records.clear()
@@ -240,3 +240,21 @@ def test_dns_page_links_hostname(client):
     assert "<code>lama.rs.local</code>" in page  # tanpa route aktif -> bukan link
     assert page.count(">whoami.rs.local</a>") == 1  # dua penyedia, satu baris
     assert "A, Pi-hole" in page and "A, Cloudflare lewat proxy" in page
+
+
+def test_unreachable_provider_is_tried_once(client, db):
+    """Pi-hole yang mati tidak boleh ditunggu lagi untuk setiap hostname. Penyedia lain tetap jalan."""
+    token = register(client)
+    report(client, token, [container(f"a{i}", {"control-plane.host": f"a{i}.rs.local", "control-plane.dns.public": "true"})
+                           for i in range(5)], public_ip="203.0.113.5")
+    calls = []
+
+    class Down(FakeProvider):
+        def get(self, h, t):
+            calls.append(h)
+            raise httpx.ConnectTimeout("")
+
+    cf = FakeProvider("cloudflare")
+    res = run_sync(db, Settings(), [Down("pihole"), cf])
+    assert len(calls) == 1 and res.errors == ["[pihole] ConnectTimeout"]
+    assert len(cf.records) == 5

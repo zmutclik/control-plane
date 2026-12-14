@@ -112,3 +112,18 @@ class CloudflareProvider:
 
     def close(self) -> None:
         self.http.close()
+
+
+_checked: tuple[str, float, list[str]] = ("", 0.0, [])
+
+
+def token_zones(token: str) -> list[str]:
+    """Domain yang bisa dikelola token. Hasilnya diingat 5 menit; kegagalan tidak diingat."""
+    global _checked
+    if _checked[0] != token or time.time() - _checked[1] > 300:
+        provider = CloudflareProvider(token, client=httpx.Client(base_url=API, timeout=5))
+        try:
+            _checked = (token, time.time(), sorted(provider.zones()))
+        finally:
+            provider.close()
+    return _checked[2]

@@ -20,13 +20,13 @@
 <td data-l="Domain"><span>{% for d in c.domains[:4] %}<code style="display:block;white-space:nowrap">{{ d }}</code>{% endfor %}{% if c.domains|length > 4 %}<span class="sub">dan {{ c.domains|length - 4 }} lainnya</span>{% endif %}</span></td>
 <td data-l="Berlaku"><span>{{ m.status_cert(c) }}<span class="sub num">sampai {{ c.not_after.strftime('%Y-%m-%d') }}</span>{% if x.order and x.order.status == 'error' %}<span class="sub" style="color:var(--bad)">Perpanjangan gagal</span>{% elif not c.chain_complete %}<span class="sub" style="color:var(--warn)">CA bundle belum ada</span>{% endif %}</span></td>
 <td data-l="Node">{{ c.node_names|join(', ') or '-' }}</td>
-<td data-l="Route"><span>{{ x.routes|selectattr('allowed')|list|length }}{% if blocked %}<span class="sub" style="color:var(--warn)">{{ blocked|length }} di node yang belum diizinkan</span>{% endif %}</span></td></tr>{% endfor %}
+<td data-l="Route"><span>{{ x.routes|selectattr('allowed')|list|length }}{% if blocked %}<span class="sub" style="color:var(--warn)">{{ blocked|length }} lainnya belum dikirimi</span>{% endif %}</span></td></tr>{% endfor %}
 </tbody></table></div>
 {% elif orders %}<div class="empty"><h3>Belum ada sertifikat yang terbit</h3></div>
 {% else %}<div class="empty"><h3>Belum ada sertifikat</h3><p>Minta gratis dari Let's Encrypt, atau unggah milik sendiri.</p>
 <div class="actions" style="justify-content:center"><a class="btn primary" href="/ui/certificates/{{ 'letsencrypt' if cf.ready else 'cloudflare' }}">{{ "Minta Let's Encrypt" if cf.ready else 'Hubungkan Cloudflare' }}</a><a class="btn" href="/ui/certificates/new">Unggah sertifikat</a></div></div>{% endif %}
 </section>
 
-<section class="panel"><div class="panel-head"><div><h2>Cloudflare</h2><p>{% if cf.own %}{{ cf.zones|join(', ') }}{% elif cf.env %}Token diambil dari <code>CP_CLOUDFLARE_API_TOKEN</code> di server.{% else %}Diperlukan untuk sertifikat Let's Encrypt.{% endif %}</p></div>
-<div class="actions"><span class="st {{ 'ok' if cf.ready }}">{{ 'Terhubung' if cf.ready else 'Belum diatur' }}</span><a class="btn small" href="/ui/certificates/cloudflare">Atur</a></div></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Cloudflare</h2><p>{% if cf.ready %}Token diambil dari <code>CP_CLOUDFLARE_API_TOKEN</code> di server.{% else %}Diperlukan untuk sertifikat Let's Encrypt.{% endif %}</p></div>
+<div class="actions"><span class="st {{ 'ok' if cf.ready }}">{{ 'Token terisi' if cf.ready else 'Belum diatur' }}</span><a class="btn small" href="/ui/certificates/cloudflare">{{ 'Lihat' if cf.ready else 'Hubungkan' }}</a></div></div></section>
 {% endblock %}
