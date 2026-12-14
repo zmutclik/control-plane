@@ -1,3 +1,5 @@
+import time
+
 from app.labels import hosts_from_rule, parse_labels
 
 
@@ -45,3 +47,16 @@ def test_web_entrypoint_no_tls():
     res = parse_labels("a", {"traefik.enable": "true", "traefik.http.routers.a.rule": "Host(`a`)",
                              "traefik.http.routers.a.entrypoints": "web"}, [], ["websecure"])
     assert res.routes[0].tls is False
+
+
+def test_unclosed_hosts_stay_fast():
+    start = time.perf_counter()
+    assert hosts_from_rule("Host(" * 32_000) == []  # 160 KB, dulu belasan detik
+    assert len(hosts_from_rule("Host(" + ",".join(f"`h{i}.rs.local`" for i in range(20_000)) + ")")) == 20_000
+    assert time.perf_counter() - start < 1
+
+
+def test_too_deep_label_is_skipped():
+    key = "traefik.http.middlewares.m."
+    res = parse_labels("web", {"traefik.enable": "true", key + "a." * 15 + "b": "1", key + "c." * 16 + "d": "1"})
+    assert list(res.middlewares["m"]) == ["a"]

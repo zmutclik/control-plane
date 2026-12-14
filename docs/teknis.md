@@ -237,6 +237,9 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 
 ## API
 
+Ukuran isi request dibatasi 2 MB (impor cadangan: file 50 MB). Yang lebih besar ditolak dengan kode 413, termasuk laporan
+agent. Batasnya ada di `MAX_BODY` (`server/app/main.py`).
+
 Dokumentasi interaktif tersedia di `http://<server>:8040/docs` setelah login ke UI. Contoh:
 
 ```bash

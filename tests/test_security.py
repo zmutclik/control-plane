@@ -1,5 +1,6 @@
 """Batas kepercayaan: node tidak boleh merebut milik node lain, operator tidak boleh melampaui haknya."""
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ from app.config import Settings, get_settings
 from app.db import engine
 from app.dns.base import DesiredRecord
 from app.dns.sync import desired_records, run_sync
-from app.main import app
+from app.main import MAX_BODY, app
 from app.models import DnsRecord, HostnameOwner
 from app.validate import is_hostname, is_ip
 from cp_agent.main import Agent, AgentConfig
@@ -281,3 +282,67 @@ def test_api_docs_need_login(anon):
     anon.post("/login", data={"username": OPERATOR[0], "password": OPERATOR[1]})
     assert "/openapi.json" in anon.get("/docs").text
     assert "/api/routes" in anon.get("/openapi.json").json()["paths"]
+
+
+# ---------- data dari node ----------
+def nested(depth):
+    v = "x"
+    for _ in range(depth):
+        v = {"a": v}
+    return v
+
+
+def raw_report(client, token, body):
+    # json.dumps menulis surrogate sebagai \ud800, seperti yang bisa dikirim node
+    return client.post("/api/agent/report", content=json.dumps(body),
+                       headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+
+
+BAD = "a\ud800b"
+
+
+@pytest.mark.parametrize("body", [
+    {"host": {"hostname": BAD, BAD: 1}},
+    {"host": {"hostname": "vm-b", "x": nested(300)}},
+    {"host": {"hostname": "vm-b", "x": nested(900)}},
+    {"containers": [container("web", {"x": BAD, BAD: "y"}, networks={BAD: BAD})]},
+    {"containers": [container("web", {"traefik.enable": "true", "traefik.http.routers.w.rule": "Host(`a.rs.local`)",
+                                      "traefik.http.routers.w.middlewares": BAD})]},
+    {"containers": [container("web", {"traefik.enable": "true", "traefik.http.middlewares.m." + "a." * 9990 + "b": "1"})]},
+])
+def test_bad_report_does_not_break_admin(client, body):
+    token = register(client)
+    assert raw_report(client, token, body).status_code == 200
+    for url in ("/", "/ui/dns", "/ui/nodes/1", "/api/nodes", "/api/containers", "/api/routes"):
+        assert client.get(url, auth=ADMIN).status_code == 200, url
+    get_config(client, token)
+    assert client.patch("/api/nodes/1", auth=ADMIN, json={"status": "disabled"}).status_code == 200
+    assert client.delete("/api/nodes/1", auth=ADMIN).status_code < 300
+
+
+def test_very_deep_report_is_harmless(client):
+    token = register(client)
+    body = '{"host": {"x": ' + '{"a":' * 9988 + "1" + "}" * 9988 + "}}"
+    client.post("/api/agent/report", content=body,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    assert client.get("/").status_code == 200
+    assert client.get("/api/nodes", auth=ADMIN).status_code == 200
+    assert client.delete("/api/nodes/1", auth=ADMIN).status_code < 300
+
+
+def test_normal_report_is_kept_as_is(client):
+    host = {"hostname": "vm-é", "cpu": 4, "ips": [{"iface": "eth0", "ip": "10.0.0.11"}]}
+    report(client, register(client), [container("web", {"ket": "naïve 😀"})], host=host)
+    assert client.get("/api/nodes", auth=ADMIN).json()[0]["host_info"] == host
+    assert client.get("/api/containers", auth=ADMIN).json()[0]["labels"] == {"ket": "naïve 😀"}
+
+
+@pytest.mark.parametrize("url", ["/api/agent/report", "/login", "/ui/certificates/new"])
+def test_large_body_is_refused_before_login(anon, url):
+    assert anon.post(url, content=b"x" * (MAX_BODY + 1), headers={"Content-Type": "application/json"},
+                     follow_redirects=False).status_code == 413
+
+
+def test_backup_upload_has_its_own_limit(client):
+    r = client.post("/ui/backup/restore", files={"file": ("x.db.gz.enc", b"x" * (50 * 1024 * 1024))})
+    assert r.status_code == 422 and "terlalu besar" not in r.text  # sampai ke pemeriksaan isi file

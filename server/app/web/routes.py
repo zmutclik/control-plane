@@ -570,7 +570,7 @@ def backup_page(request: Request):
     return _backup_page(request)
 
 
-@router.post("/ui/backup/restore")
+@router.post("/ui/backup/restore", max_body_size=_MAX_BACKUP_FILE + 1024 * 1024)  # ditambah ruang untuk multipart
 def backup_restore(
     request: Request, file: UploadFile | None = File(None),
     db: Session = Depends(get_db), user: str = Depends(require_admin),

@@ -25,8 +25,12 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-_HOST_RE = re.compile(r"Host\s*\(([^)]*)\)", re.IGNORECASE)
+_HOST_RE = re.compile(r"Host\s*\(([^()]*)\)", re.IGNORECASE)
 _TICK_RE = re.compile(r"[`\"']([^`\"']+)[`\"']")
+
+# Opsi Traefik terdalam jauh di bawah ini. Tiap bagian key menjadi satu tingkat dict di database,
+# dan dict yang terlalu dalam tidak bisa dibaca lagi.
+_MAX_KEY_PARTS = 20
 
 # Field middleware yang di Traefik bertipe list (di label ditulis dipisah koma)
 _LIST_KEYS = {
@@ -63,13 +67,13 @@ class LabelResult:
 
 def hosts_from_rule(rule: str) -> list[str]:
     """Ambil semua hostname dari rule, mis. Host(`a.rs.local`) || Host(`b`, `c`)."""
-    hosts: list[str] = []
+    hosts: dict[str, None] = {}  # dict menjaga urutan dan membuang yang kembar
     for group in _HOST_RE.findall(rule or ""):
         for h in _TICK_RE.findall(group):
             h = h.strip().lower().rstrip(".")
-            if h and h not in hosts:
-                hosts.append(h)
-    return hosts
+            if h:
+                hosts[h] = None
+    return list(hosts)
 
 
 def host_rule(hosts: list[str]) -> str:
@@ -128,6 +132,9 @@ def parse_labels(
 ) -> LabelResult:
     ports = ports or []
     lab = {k.lower(): v for k, v in (labels or {}).items()}
+    original: dict[str, str] = {}
+    for k in labels or {}:
+        original.setdefault(k.lower(), k)
     result = LabelResult()
 
     dns_internal = _bool(lab.get("control-plane.dns.internal"), True)
@@ -165,7 +172,7 @@ def parse_labels(
     services: dict[str, dict[str, str]] = {}
     for key, val in lab.items():
         parts = key.split(".")
-        if len(parts) < 5 or parts[0] != "traefik" or parts[1] != "http":
+        if not 5 <= len(parts) <= _MAX_KEY_PARTS or parts[0] != "traefik" or parts[1] != "http":
             continue
         kind, obj, rest = parts[2], parts[3], parts[4:]
         if kind == "routers":
@@ -174,8 +181,7 @@ def parse_labels(
             services.setdefault(obj, {})[".".join(rest)] = val
         elif kind == "middlewares":
             # pakai key asli (bukan lowercase) agar camelCase tetap terbaca rapi
-            orig = next(k for k in labels if k.lower() == key)
-            _set_nested(result.middlewares.setdefault(obj, {}), orig.split(".")[4:], val)
+            _set_nested(result.middlewares.setdefault(obj, {}), original[key].split(".")[4:], val)
 
     for rname, r in sorted(routers.items()):
         if not r.get("rule"):

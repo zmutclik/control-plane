@@ -33,6 +33,25 @@ class ContainerIn(BaseModel):
     networks: dict[str, str] = {}
 
 
+_MAX_REPORT_DEPTH = 8  # laporan agent yang asli paling dalam 5 tingkat
+
+
+def _storable(v: Any, depth: int = _MAX_REPORT_DEPTH) -> Any:
+    """Buang isi yang bisa disimpan tetapi tidak bisa dibaca atau dikirim lagi.
+
+    Surrogate tanpa pasangan (mis. \\ud800) menjadi '?', dan data yang terlalu dalam menjadi None.
+    """
+    if isinstance(v, str):
+        return v.encode("utf-8", "replace").decode("utf-8")
+    if not isinstance(v, (dict, list)):
+        return v
+    if depth == 0:
+        return None
+    if isinstance(v, dict):
+        return {_storable(k): _storable(x, depth - 1) for k, x in v.items()}
+    return [_storable(x, depth - 1) for x in v]
+
+
 class ReportIn(BaseModel):
     agent_version: str = ""
     internal_ip: str = ""
@@ -41,6 +60,11 @@ class ReportIn(BaseModel):
     applied_hash: str | None = None
     host: dict[str, Any] = {}
     containers: list[ContainerIn] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _only_storable(cls, data: Any) -> Any:
+        return _storable(data)
 
     @field_validator("internal_ip", "public_ip")
     @classmethod

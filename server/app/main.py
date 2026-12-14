@@ -55,7 +55,11 @@ async def lifespan(_: FastAPI):
     worker.stop()
 
 
-app = FastAPI(title="control-plane", version=__version__, lifespan=lifespan,
+# Isi request dibaca sebelum login diperiksa, jadi ukurannya harus dibatasi di sini.
+# Cukup untuk laporan node dengan ratusan container. Impor cadangan punya batas sendiri.
+MAX_BODY = 2 * 1024 * 1024
+
+app = FastAPI(title="control-plane", version=__version__, lifespan=lifespan, max_body_size=MAX_BODY,
               openapi_url=None, docs_url=None, redoc_url=None)  # bawaannya terbuka untuk umum, diganti di bawah
 app.include_router(agent.router)
 app.include_router(admin.router)
