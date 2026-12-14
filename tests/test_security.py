@@ -1,6 +1,8 @@
 """Batas kepercayaan: node tidak boleh merebut milik node lain, operator tidak boleh melampaui haknya."""
 import asyncio
 import json
+import threading
+import time
 
 import httpx
 import pytest
@@ -9,7 +11,8 @@ from test_agent import ATTRS, FakeDocker
 from test_dns import FakeProvider
 
 from app.config import Settings, get_settings
-from app.db import engine
+from app.db import SessionLocal, engine
+from app.dns import sync as dns_sync
 from app.dns.base import DesiredRecord
 from app.dns.sync import desired_records, run_sync
 from app.main import MAX_BODY, app
@@ -346,3 +349,79 @@ def test_large_body_is_refused_before_login(anon, url):
 def test_backup_upload_has_its_own_limit(client):
     r = client.post("/ui/backup/restore", files={"file": ("x.db.gz.enc", b"x" * (50 * 1024 * 1024))})
     assert r.status_code == 422 and "terlalu besar" not in r.text  # sampai ke pemeriksaan isi file
+
+
+# ---------- koneksi database ----------
+@pytest.mark.parametrize("url, as_node", [
+    ("/api/agent/config", True), ("/api/agent/wait?timeout=1", True), ("/api/routes", False),
+    ("/api/certificates", False), ("/ui/audit", False),
+])
+def test_parallel_requests_do_not_stall_server(client, url, as_node):
+    """Lebih banyak request daripada thread (40) dan koneksi (15). Bila macet, baru lepas setelah 30 detik."""
+    token = register(client)
+    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    headers = {"Authorization": f"Bearer {token}"} if as_node else {}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+                                     cookies=dict(client.cookies), timeout=60) as c:
+            burst = [asyncio.create_task(c.get(url, headers=headers)) for _ in range(100)]
+            await asyncio.sleep(0.2)
+            start = time.perf_counter()
+            assert (await c.get("/healthz")).status_code == 200
+            return time.perf_counter() - start, {r.status_code for r in await asyncio.gather(*burst)}
+
+    delay, codes = asyncio.run(run())
+    assert delay < 10 and codes == {200}
+
+
+@pytest.fixture
+def no_worker(monkeypatch):
+    """Tanpa sync otomatis, supaya hanya sync dari test yang berjalan. Harus disebut sebelum client."""
+    monkeypatch.setattr(dns_sync.DnsSyncWorker, "run", lambda self: None)
+
+
+def test_overlapping_manual_sync_is_refused(no_worker, client, monkeypatch):
+    token = register(client)
+    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    started, release = threading.Event(), threading.Event()
+
+    class Slow(FakeProvider):
+        def get(self, h, t):
+            started.set()
+            assert release.wait(20)
+            return super().get(h, t)
+
+    built = []
+    monkeypatch.setattr(dns_sync, "build_providers", lambda s: built.append(Slow("pihole")) or built[-1:])
+    results = []
+    first = threading.Thread(target=lambda: results.append(client.post("/api/dns/sync", auth=OPERATOR)))
+    first.start()
+    try:
+        assert started.wait(10)
+        assert client.post("/api/dns/sync", auth=OPERATOR).status_code == 409
+        assert "sedang berjalan" in client.post("/ui/dns/sync").text
+        report(client, token, [])  # laporan agent tetap diterima
+        assert len(built) == 1
+    finally:
+        release.set()
+        first.join(20)
+    assert results[0].status_code == 200
+    assert client.post("/api/dns/sync", auth=OPERATOR).status_code == 200  # boleh lagi setelah selesai
+
+
+def test_worker_waits_for_its_turn(db):
+    """Sync otomatis tidak boleh hilang hanya karena sync manual sedang berjalan."""
+    done = threading.Event()
+
+    def worker():
+        with SessionLocal() as s:
+            run_sync(s, S, [])
+        done.set()
+
+    with dns_sync._sync_lock:
+        t = threading.Thread(target=worker)
+        t.start()
+        assert not done.wait(0.3)
+    t.join(10)
+    assert done.is_set()

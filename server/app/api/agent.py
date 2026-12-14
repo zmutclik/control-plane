@@ -54,6 +54,7 @@ def get_config(node: Node = Depends(require_node), db: Session = Depends(get_db)
     if node.status != "approved":
         return ConfigOut(hash="", config={})
     cfg = node_config(db, node)
+    db.commit()  # lepaskan koneksi, lihat get_db
     return ConfigOut(hash=config_hash(cfg), config=cfg)
 
 
@@ -64,16 +65,12 @@ def _current_hash(node_id: int) -> str:
 
 
 @router.get("/wait")
-async def wait_for_change(
-    hash: str = "", timeout: int = 25, node: Node = Depends(require_node), db: Session = Depends(get_db),
-):
+async def wait_for_change(hash: str = "", timeout: int = 25, node: Node = Depends(require_node)):
     """Long-poll: kembali segera setelah config node berubah dari `hash` (atau setelah timeout).
 
     Membuat edit di server sampai ke agent dalam ~1 detik tanpa polling cepat.
     """
     node_id = node.id
-    # Kembalikan koneksi database sebelum menunggu. Bila ditahan, belasan agent saja sudah menghabiskan pool.
-    await run_in_threadpool(db.close)
     for _ in range(max(1, min(timeout, 55))):
         current = await run_in_threadpool(_current_hash, node_id)
         if current != hash:

@@ -240,3 +240,21 @@ def test_dns_page_links_hostname(client):
     assert "<code>lama.rs.local</code>" in page  # tanpa route aktif -> bukan link
     assert page.count(">whoami.rs.local</a>") == 1  # dua penyedia, satu baris
     assert "A, Pi-hole" in page and "A, Cloudflare lewat proxy" in page
+
+
+def test_unreachable_provider_is_tried_once(client, db):
+    """Pi-hole yang mati tidak boleh ditunggu lagi untuk setiap hostname. Penyedia lain tetap jalan."""
+    token = register(client)
+    report(client, token, [container(f"a{i}", {"control-plane.host": f"a{i}.rs.local", "control-plane.dns.public": "true"})
+                           for i in range(5)], public_ip="203.0.113.5")
+    calls = []
+
+    class Down(FakeProvider):
+        def get(self, h, t):
+            calls.append(h)
+            raise httpx.ConnectTimeout("")
+
+    cf = FakeProvider("cloudflare")
+    res = run_sync(db, Settings(), [Down("pihole"), cf])
+    assert len(calls) == 1 and res.errors == ["[pihole] ConnectTimeout"]
+    assert len(cf.records) == 5

@@ -518,14 +518,15 @@ def _host_routes(db: Session) -> dict[str, list[Route]]:
 
 
 @router.get("/ui/dns")
-def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = False):
+def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = False, busy: bool = False):
     records = list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
     s = get_settings()
     active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": s.cloudflare_dns_on}
     last = dns_sync.last_result
     errors = last.errors if last else []
     return templates.TemplateResponse(request, "dns.html", {
-        "error": "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else "",
+        "error": "Sync DNS lain sedang berjalan. Muat ulang halaman ini sebentar lagi." if busy
+                 else "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else "",
         "failing": {p for p in active if any(e.startswith(f"[{p}]") for e in errors)},
         "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
         "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
@@ -537,7 +538,10 @@ def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = Fal
 
 @router.post("/ui/dns/sync")
 def dns_sync_now(db: Session = Depends(get_db)):
-    res = dns_sync.run_sync(db)
+    try:
+        res = dns_sync.sync_now(db)
+    except dns_sync.SyncBusy:
+        return _back("/ui/dns?busy=1")
     return _back("/ui/dns?failed=1" if res.errors else "/ui/dns?ok=dns")
 
 

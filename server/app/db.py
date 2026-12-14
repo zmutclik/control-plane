@@ -54,6 +54,12 @@ def _add_missing_columns(engine: Engine) -> None:
 
 
 def get_db() -> Iterator[Session]:
+    """Sesi database untuk satu request.
+
+    Dependency dan endpoint berjalan di thread yang bisa berbeda. Koneksi yang masih dipegang saat berpindah bisa
+    menghabiskan pool sementara semua thread menunggu koneksi, dan server berhenti menjawab. Karena itu panggil
+    db.commit() sebelum dependency selesai, dan sebelum endpoint yang punya response_model mengembalikan hasil.
+    """
     db = SessionLocal()
     try:
         yield db

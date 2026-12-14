@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
+import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -33,7 +34,8 @@ from .base import DesiredRecord, DnsProvider
 log = logging.getLogger(__name__)
 
 _trigger = threading.Event()
-_owner_lock = threading.Lock()  # worker dan tombol sync bisa berjalan bersamaan
+_owner_lock = threading.Lock()  # sync dan pemindahan hostname oleh admin bisa berjalan bersamaan
+_sync_lock = threading.RLock()  # hanya satu sync pada satu waktu, karena selama sync satu koneksi database terpakai
 # (provider, hostname, tipe) -> sejak kapan record tidak dipakai. Sengaja tidak disimpan di database: setelah server
 # restart hitungannya mulai lagi, jadi tidak ada yang dihapus sebelum agent sempat melapor.
 _unused_since: dict[tuple[str, str, str], float] = {}
@@ -51,6 +53,10 @@ class SyncResult:
     actions: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     applied: set[str] = field(default_factory=set)  # bagian dari actions yang benar-benar mengubah provider
+
+
+class SyncBusy(RuntimeError):
+    pass
 
 
 last_result: SyncResult | None = None
@@ -206,6 +212,9 @@ def reconcile(
         res.actions.append(f"[{pname}] {'(simulasi) ' if s.dns_dry_run else ''}{msg}")
         return res.actions[-1]
 
+    for key in desired:
+        _unused_since.pop((pname, *key), None)
+
     for key, d in sorted(desired.items()):
         try:
             if not provider.supports(d.name):
@@ -244,6 +253,8 @@ def reconcile(
                                      proxied=d.proxied, external_id=ext))
                 else:
                     m.content, m.proxied, m.external_id = d.content, d.proxied, ext
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            raise  # penyedia tidak terjangkau: jangan menunggu lagi untuk setiap record
         except Exception as e:  # satu record gagal tidak menghentikan yang lain
             res.errors.append(f"[{pname}] {d.name}: {e}")
             log.exception("DNS %s %s gagal", pname, d.name)
@@ -254,7 +265,6 @@ def reconcile(
     for key, m in sorted(managed.items()):
         timer = (pname, *key)
         if key in desired:
-            _unused_since.pop(timer, None)
             continue
         now = time.monotonic()
         unused = now - _unused_since.setdefault(timer, now)
@@ -272,9 +282,21 @@ def reconcile(
             db.delete(m)
             res.applied.add(line)
             _unused_since.pop(timer, None)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            raise
         except Exception as e:
             res.errors.append(f"[{pname}] hapus {m.name}: {e}")
             log.exception("DNS delete %s gagal", m.name)
+
+
+def sync_now(db: Session) -> SyncResult:
+    """Sync atas permintaan pengguna. Ditolak bila sync lain sedang berjalan, supaya permintaan tidak menumpuk."""
+    if not _sync_lock.acquire(blocking=False):
+        raise SyncBusy("sync DNS lain sedang berjalan")
+    try:
+        return run_sync(db)
+    finally:
+        _sync_lock.release()
 
 
 def run_sync(
@@ -282,6 +304,11 @@ def run_sync(
     s: Settings | None = None,
     providers: list[DnsProvider] | None = None,
 ) -> SyncResult:
+    with _sync_lock:  # worker menunggu giliran di sini, sebelum memakai koneksi database
+        return _run_sync(db, s, providers)
+
+
+def _run_sync(db: Session, s: Settings | None, providers: list[DnsProvider] | None) -> SyncResult:
     global last_result
     s = s or get_settings()
     res = SyncResult(dry_run=s.dns_dry_run)
@@ -295,7 +322,7 @@ def run_sync(
             try:
                 reconcile(db, p, desired.get(p.name, {}), s, res)
             except Exception as e:
-                res.errors.append(f"[{p.name}] {e}")
+                res.errors.append(f"[{p.name}] {str(e) or type(e).__name__}")
                 log.exception("provider %s gagal", p.name)
         # Rencana, record yang dilewati, dan error yang sama berulang di setiap sync, jadi cukup dicatat saat pertama muncul
         seen = {*last_result.actions, *last_result.errors} if last_result else set()

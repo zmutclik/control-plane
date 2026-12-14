@@ -255,7 +255,7 @@ curl -u admin:PASS -X POST http://cp:8040/api/routes -H 'Content-Type: applicati
 curl -u admin:PASS -X PUT http://cp:8040/api/middlewares/secure-headers -H 'Content-Type: application/json' \
   -d '{"config":{"headers":{"stsSeconds":31536000,"frameDeny":true}}}'
 
-curl -u admin:PASS -X POST http://cp:8040/api/dns/sync     # sync DNS sekarang
+curl -u admin:PASS -X POST http://cp:8040/api/dns/sync     # sync DNS sekarang (409 bila sync lain sedang berjalan)
 ```
 
 ## Development

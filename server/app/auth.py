@@ -150,6 +150,7 @@ def _login(
         target = f"/login?next={quote(back)}" if request.method == "GET" and back != "/" else "/login"
         raise HTTPException(status.HTTP_303_SEE_OTHER, headers={"Location": target})
     request.state.user = me
+    db.commit()  # lepaskan koneksi, lihat get_db
     return me
 
 
