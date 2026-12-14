@@ -93,7 +93,10 @@ class HostnameConflict:
 
 
 def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
-    """provider -> hostname -> permintaan, paling banyak satu per node."""
+    """provider -> hostname -> permintaan, paling banyak satu per node.
+
+    Urut id node, sehingga node yang lebih dulu terdaftar menang bila seri. Nama node dipilih agent sendiri.
+    """
     out: dict[str, dict[str, list[Claim]]] = {"pihole": {}, "cloudflare": {}}
 
     def put(provider: str, node: Node, r: Route, rec: DesiredRecord) -> None:
@@ -105,7 +108,7 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
                 return
         claims.append(Claim(node, rec, trusted))
 
-    nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)
+    nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)
                        .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
     for node in nodes:
         ip_int = node.effective_internal_ip
@@ -146,8 +149,10 @@ def _resolve(db: Session, s: Settings) -> tuple[dict[tuple[str, str], Claim], li
             if owner is not None:
                 win = next((c for c in claims if c.node.id == owner), None) or next(iter(trusted), None)
             else:
-                # Upgrade dari versi tanpa catatan pemilik: yang IP-nya sedang terpasang dianggap pemilik
-                win = next((c for c in claims if c.record.content == current.get(key)), None) or next(iter(trusted), None)
+                # Pemilik sudah dihapus, atau upgrade dari versi tanpa catatan pemilik. Route di server didahulukan,
+                # karena IP dilaporkan node sendiri. Setelah itu yang IP-nya sedang terpasang dianggap pemilik.
+                installed = [c for c in claims if c.record.content == current.get(key)]
+                win = next(iter([c for c in installed if c.trusted] or trusted or installed), None)
                 if win is None:
                     # Hostname internal milik node lain tidak boleh diterbitkan ke publik oleh node ini, dan sebaliknya
                     others = {v for (p, h), v in owners.items() if h == host and p != provider}

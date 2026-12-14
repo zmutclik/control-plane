@@ -1,9 +1,12 @@
 """control-plane server: pusat konfigurasi Traefik + sync DNS (Cloudflare & Pi-hole)."""
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -67,6 +70,12 @@ app.include_router(installer.router)
 app.include_router(login.router)
 app.include_router(web.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "web" / "static"), name="static")
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, e: RequestValidationError):
+    """Sama seperti bawaan FastAPI, tetapi ditulis sebagai ASCII: isian yang ditolak bisa tidak sah sebagai UTF-8."""
+    return Response(json.dumps({"detail": jsonable_encoder(e.errors())}), 422, media_type="application/json")
 
 
 @app.get("/healthz", include_in_schema=False)

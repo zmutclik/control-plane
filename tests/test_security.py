@@ -16,7 +16,7 @@ from app.dns import sync as dns_sync
 from app.dns.base import DesiredRecord
 from app.dns.sync import desired_records, run_sync
 from app.main import MAX_BODY, app
-from app.models import DnsRecord, HostnameOwner
+from app.models import DnsRecord, HostnameOwner, Node, Route
 from app.validate import is_hostname, is_ip
 from cp_agent.main import Agent, AgentConfig
 
@@ -79,6 +79,34 @@ def test_upgrade_keeps_node_of_existing_record(client, db, cf):
     db.add(DnsRecord(provider="cloudflare", name=HOST, content="203.0.113.2"))
     db.commit()
     assert desired_records(db, S)["cloudflare"][(HOST, "A")].content == "203.0.113.2"
+
+
+def test_reported_ip_does_not_beat_route_made_on_server(no_worker, client, db, cf):
+    """Pemilik lama dihapus. Node lain yang mengaku memakai IP-nya tidak boleh mengalahkan route di server."""
+    evil, owner = register(client, "000"), register(client, "vm-b")
+    report(client, owner, [container("simrs", labels())], public_ip="203.0.113.5")
+    sync(db, cf)
+    report(client, register(client, "vm-c"), [], public_ip="203.0.113.9")
+    assert client.post("/api/routes", auth=ADMIN, json={
+        "node_id": 3, "name": "simrs", "hostnames": [HOST], "target_url": "http://10.0.0.9", "dns_public": True}).status_code == 201
+    report(client, evil, [container("x", labels())], public_ip="203.0.113.5")
+    client.delete("/api/nodes/2", auth=ADMIN)
+    db.expire_all()
+    sync(db, cf)
+    report(client, evil, [container("x", labels())], public_ip="198.51.100.66")
+    sync(db, cf)
+    assert content(cf) == {HOST: "203.0.113.9"}
+
+
+def test_older_node_wins_when_same_ip_is_reported(no_worker, client, db):
+    for name in ("vm-b", "000"):  # "000" lebih dulu menurut abjad, tetapi terdaftar belakangan
+        report(client, register(client, name), [container("simrs", labels())], public_ip="203.0.113.5")
+    db.query(HostnameOwner).delete()
+    db.add(DnsRecord(provider="cloudflare", name=HOST, content="203.0.113.5"))
+    db.commit()
+    desired_records(db, S)
+    db.commit()
+    assert db.get(HostnameOwner, ("cloudflare", HOST)).node_id == 1
 
 
 def test_admin_moves_hostname(client, db, cf, monkeypatch):
@@ -349,6 +377,33 @@ def test_large_body_is_refused_before_login(anon, url):
 def test_backup_upload_has_its_own_limit(client):
     r = client.post("/ui/backup/restore", files={"file": ("x.db.gz.enc", b"x" * (50 * 1024 * 1024))})
     assert r.status_code == 422 and "terlalu besar" not in r.text  # sampai ke pemeriksaan isi file
+
+
+def test_unsendable_route_is_refused(client):
+    token = register(client)
+    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    base = {"node_id": 1, "name": "a", "hostnames": ["a.rs.local"], "target_url": "http://10.0.0.9"}
+
+    def send(method, url, body, auth=OPERATOR):
+        return client.request(method, url, auth=auth, content=json.dumps(body), headers={"Content-Type": "application/json"})
+
+    for bad in ({"entrypoints": [BAD]}, {"middlewares": [BAD]}, {"target_url": f"http://{BAD}"}, {"hostnames": [BAD]}):
+        assert send("POST", "/api/routes", {**base, **bad}).status_code == 422, bad
+        assert send("PATCH", "/api/routes/1", bad).status_code == 422, bad
+    assert send("PUT", "/api/middlewares/m", {"config": {"a": BAD}}, ADMIN).status_code == 422
+    assert len(client.get("/api/routes", auth=ADMIN).json()) == 1
+
+
+def test_unsendable_row_does_not_block_the_node(client, db):
+    """Route yang telanjur tersimpan dari versi lama dilewati, sisanya tetap dikirim."""
+    token = register(client)
+    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    db.add(Route(node_id=1, name="rusak", source="manual", rule="Host(`b.rs.local`)", target_url="http://10.0.0.9",
+                 entrypoints=[BAD], middlewares=[]))
+    db.get(Node, 1).label_middlewares = {"m": {"a": BAD}, "baik": {"a": "b"}}
+    db.commit()
+    http = get_config(client, token)["config"]["http"]
+    assert list(http["routers"]) == ["app"] and http["middlewares"] == {"baik": {"a": "b"}}
 
 
 # ---------- koneksi database ----------

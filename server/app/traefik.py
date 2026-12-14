@@ -9,7 +9,7 @@ from .certs import best_certificate, decrypt_key
 from .config import get_settings
 from .labels import default_port, hosts_from_rule
 from .models import Certificate, Container, Middleware, Node, Route
-from .validate import has_template
+from .validate import why_unsendable
 
 
 # Nama middleware bawaan; definisi dari admin atau label dengan nama ini diabaikan
@@ -45,8 +45,8 @@ def resolve_target(route: Route, node: Node, containers: dict[str, Container]) -
 
 
 def is_unsafe(route: Route, url: str) -> bool:
-    """Route dari label (atau dari versi lama) yang memuat template Traefik tidak boleh dikirim ke node."""
-    return has_template([route.name, route.rule, route.entrypoints, route.middlewares, route.cert_resolver, url])
+    """Route dari label (atau dari versi lama) yang isinya tidak boleh dikirim ke node."""
+    return why_unsendable([route.name, route.rule, route.entrypoints, route.middlewares, route.cert_resolver, url]) != ""
 
 
 def redact_config(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -106,7 +106,7 @@ def build_config(
         middlewares[PRIVATE_MIDDLEWARE] = {"ipAllowList": {"sourceRange": ranges}}
 
     # Router yang memakai middleware terbuang ini ditolak Traefik, jadi tidak terbuka tanpa perlindungan
-    middlewares = {k: v for k, v in middlewares.items() if not has_template({k: v})}
+    middlewares = {k: v for k, v in middlewares.items() if not why_unsendable({k: v})}
 
     http: dict[str, Any] = {}
     if routers:

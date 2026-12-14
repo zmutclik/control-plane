@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .validate import has_template, is_hostname, is_ip
+from .validate import is_hostname, is_ip, why_unsendable
 
 
 # ---------------- agent ----------------
@@ -114,7 +114,7 @@ class NodePatch(BaseModel):
     def _valid_ip(cls, v: str | None) -> str | None:
         v = (v or "").strip()
         if v and not is_ip(v):
-            raise ValueError(f"'{v}' bukan alamat IP yang benar")
+            raise ValueError(f"{v!r} bukan alamat IP yang benar")
         return v
 
 
@@ -162,13 +162,13 @@ class RouteBase(BaseModel):
     def _valid_hostnames(cls, v: list[str] | None) -> list[str] | None:
         hosts = [h.strip().lower() for h in v or [] if h.strip()]
         if bad := next((h for h in hosts if not is_hostname(h)), None):
-            raise ValueError(f"'{bad}' bukan hostname yang benar")
+            raise ValueError(f"{bad!r} bukan hostname yang benar")
         return hosts or None
 
     @model_validator(mode="after")
-    def _no_template(self):
-        if has_template(self.model_dump()):
-            raise ValueError("isian tidak boleh memuat '{{'")
+    def _sendable(self):
+        if why := why_unsendable(self.model_dump()):
+            raise ValueError(f"isian {why}")
         return self
 
     @model_validator(mode="after")
@@ -228,9 +228,9 @@ class MiddlewareIn(BaseModel):
 
     @field_validator("config")
     @classmethod
-    def _no_template(cls, v: dict[str, Any]) -> dict[str, Any]:
-        if has_template(v):
-            raise ValueError("config tidak boleh memuat '{{'")
+    def _sendable(cls, v: dict[str, Any]) -> dict[str, Any]:
+        if why := why_unsendable(v):
+            raise ValueError(f"config {why}")
         return v
 
 

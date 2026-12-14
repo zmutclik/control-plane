@@ -23,6 +23,13 @@ def is_ip(v: str) -> bool:
         return False
 
 
-def has_template(v: Any) -> bool:
-    """Traefik menjalankan {{ ... }} di file config sebagai template, jadi nilai seperti itu tidak boleh dikirim."""
-    return "{{" in json.dumps(v, ensure_ascii=False)
+def why_unsendable(v: Any) -> str:
+    """Alasan nilai ini tidak boleh masuk config node. Kosong bila aman."""
+    text = json.dumps(v, ensure_ascii=False)
+    if "{{" in text:  # Traefik menjalankan {{ ... }} di file config sebagai template
+        return "tidak boleh memuat '{{'"
+    try:
+        text.encode()
+    except UnicodeEncodeError:  # surrogate tanpa pasangan: satu saja menggagalkan pengiriman seluruh config
+        return "memuat karakter yang tidak sah"
+    return ""
