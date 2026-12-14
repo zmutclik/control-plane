@@ -8,6 +8,8 @@
 
 {% if s.dns_dry_run %}<div class="note warn"><div><b>Mode simulasi aktif.</b> Tidak ada perubahan yang diterapkan sampai <code>CP_DNS_DRY_RUN=false</code> di server.</div></div>{% endif %}
 
+{% if blocked %}<div class="note warn"><div><b>{{ blocked|length }} hostname dari label tidak didaftarkan ke Pi-hole</b> karena domainnya tidak ada di <code>CP_PIHOLE_DOMAINS</code>: {{ blocked[:10]|join(', ') }}{{ ', dan lainnya' if blocked|length > 10 }}. Tambahkan domainnya di server, atau edit route-nya di sini bila hanya satu.</div></div>{% endif %}
+
 {% for c in conflicts %}
 <div class="note warn"><div><b>{{ c.name }}</b> ({{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}[c.provider] }}) milik node {{ c.owner_name }}, tetapi juga diminta node {{ c.node_name }}. Pindahkan hanya bila aplikasinya memang pindah.</div>
 <form method="post" action="/ui/dns/move"><input type="hidden" name="provider" value="{{ c.provider }}"><input type="hidden" name="name" value="{{ c.name }}"><input type="hidden" name="node_id" value="{{ c.node_id }}"><button class="btn small">Pindahkan ke {{ c.node_name }}</button></form></div>

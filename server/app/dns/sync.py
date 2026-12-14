@@ -7,6 +7,8 @@
 Aturan aman:
   * Record buatan manual (tidak ada di tabel) TIDAK pernah diubah/dihapus,
     kecuali CP_DNS_ADOPT_EXISTING=true.
+  * Label container hanya boleh menerbitkan ke Pi-hole untuk domain di CP_PIHOLE_DOMAINS. (Cloudflare sudah
+    dibatasi oleh domain yang bisa dikelola token.)
   * Satu hostname dimiliki satu node (tabel hostname_owners). Node lain tidak bisa merebutnya lewat label.
   * Record milik control-plane yang tidak dipakai lagi dihapus bila CP_DNS_DELETE_STALE=true, setelah
     CP_DNS_DELETE_DELAY detik, supaya container yang sedang dibuat ulang tidak kehilangan DNS-nya.
@@ -80,6 +82,7 @@ class Claim:
     node: Node
     record: DesiredRecord
     trusted: bool  # route dibuat atau diedit pengguna di server, bukan hanya dari label container
+    allowed: bool = True  # False: domainnya tidak boleh diterbitkan lewat label. Hanya dipakai untuk mencatat pemilik
 
 
 @dataclass(frozen=True)
@@ -102,11 +105,12 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
     def put(provider: str, node: Node, r: Route, rec: DesiredRecord) -> None:
         claims = out[provider].setdefault(rec.name, [])
         trusted = r.source == "manual" or r.overridden
+        allowed = trusted or provider != "pihole" or s.pihole_allows(rec.name)
         for i, c in enumerate(claims):
             if c.node is node:  # beberapa route satu node: isi record dari route pertama
-                claims[i] = replace(c, trusted=c.trusted or trusted)
+                claims[i] = replace(c, trusted=c.trusted or trusted, allowed=c.allowed or allowed)
                 return
-        claims.append(Claim(node, rec, trusted))
+        claims.append(Claim(node, rec, trusted, allowed))
 
     nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)
                        .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
@@ -142,7 +146,10 @@ def _resolve(db: Session, s: Settings) -> tuple[dict[tuple[str, str], Claim], li
     winners: dict[tuple[str, str], Claim] = {}
     conflicts: list[HostnameConflict] = []
     for provider, hosts in _claims(db, s).items():
-        for host, claims in hosts.items():
+        for host, all_claims in hosts.items():
+            # Yang tidak boleh terbit tidak menghalangi yang boleh. Bila semuanya tidak boleh, pemiliknya tetap dicatat,
+            # supaya hostname internal ini tidak diterbitkan ke Cloudflare oleh node lain.
+            claims = [c for c in all_claims if c.allowed] or all_claims
             key = (provider, host)
             owner = owners.get(key)
             trusted = [c for c in claims if c.trusted]
@@ -162,8 +169,13 @@ def _resolve(db: Session, s: Settings) -> tuple[dict[tuple[str, str], Claim], li
             if win is not None:
                 winners[key], owner = win, win.node.id
             conflicts += [HostnameConflict(provider, host, c.node.id, c.node.name, names.get(owner, ""))
-                          for c in claims if c is not win]
+                          for c in claims if c is not win and c.allowed]
     return winners, conflicts
+
+
+def blocked_hostnames(db: Session, s: Settings) -> list[str]:
+    """Hostname dari label yang tidak diterbitkan ke Pi-hole karena domainnya tidak ada di CP_PIHOLE_DOMAINS."""
+    return sorted(h for h, claims in _claims(db, s)["pihole"].items() if not any(c.allowed for c in claims))
 
 
 def hostname_conflicts(db: Session, s: Settings) -> list[HostnameConflict]:
@@ -197,7 +209,8 @@ def desired_records(db: Session, s: Settings) -> dict[str, dict[tuple[str, str],
     winners, conflicts = _resolve(db, s)
     for (provider, host), c in winners.items():
         _set_owner(db, provider, host, c.node.id)
-        out[provider][(host, c.record.type)] = c.record
+        if c.allowed:
+            out[provider][(host, c.record.type)] = c.record
     for x in conflicts:
         log.warning("[%s] %s milik node %s, permintaan node %s menunggu admin", x.provider, x.name, x.owner_name, x.node_name)
     return out

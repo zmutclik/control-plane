@@ -530,6 +530,7 @@ def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = Fal
         "failing": {p for p in active if any(e.startswith(f"[{p}]") for e in errors)},
         "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
         "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
+        "blocked": dns_sync.blocked_hostnames(db, s) if active["pihole"] else [],
         "cf_state": _cf_state(),
         "cf_routes": _cf_routes(db),
         "last": last, "s": get_settings(),

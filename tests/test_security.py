@@ -169,6 +169,62 @@ def test_adopt_setting_still_works(client, db, cf):
     assert db.query(DnsRecord).count() == 1
 
 
+def test_label_publishes_only_allowed_domains_to_pihole(no_worker, client, db, cf):
+    evil = register(client, "vm-a")
+    report(client, evil, [container(f"c{i}", labels(h)) for i, h in enumerate(
+        ("a.rs.local", "rs.local", "login.example.com", "evilrs.local", "www.rsud.id"))], public_ip="203.0.113.5")
+
+    def names(domains):
+        pi = FakeProvider("pihole")
+        s = Settings(dns_delete_delay=0, pihole_domains=domains)
+        assert not run_sync(db, s, [pi]).errors
+        db.query(DnsRecord).delete()
+        db.commit()
+        return {r.name for r in pi.records.values()}
+
+    assert names("") == names(" , ") == set()
+    assert names("*.RS.local., rsud.id") == {"a.rs.local", "rs.local", "www.rsud.id"}
+    run_sync(db, Settings(pihole_domains=""), [cf])
+    assert set(content(cf)) == {"www.rsud.id"}  # Cloudflare dibatasi oleh tokennya sendiri
+
+    # route di server tidak dibatasi, dan tidak terhalang label node lain
+    report(client, register(client, "vm-b"), [], internal_ip="10.0.0.12")
+    assert client.post("/api/routes", auth=OPERATOR, json={
+        "node_id": 2, "name": "x", "hostnames": ["login.example.com"], "target_url": "http://10.0.0.9"}).status_code == 201
+    assert desired_records(db, Settings(pihole_domains=""))["pihole"].keys() == {("login.example.com", "A")}
+    assert not [c for c in dns_sync.hostname_conflicts(db, Settings(pihole_domains="")) if c.provider == "pihole"]
+
+
+def test_blocked_domain_still_protects_internal_hostname(no_worker, client, db, cf):
+    s = Settings(dns_delete_delay=0, pihole_domains="")
+    report(client, register(client, "vm-b"), [container("simrs", labels(public=False))])
+    run_sync(db, s, [cf])
+    report(client, register(client, "000"), [container("x", labels())], public_ip="198.51.100.66")
+    run_sync(db, s, [cf])
+    assert content(cf) == {}
+
+
+def test_clearing_domains_removes_label_records(no_worker, client, db):
+    pi = FakeProvider("pihole")
+    report(client, register(client), [container("app", labels("app.rs.local"))])
+    sync(db, pi)
+    assert len(pi.records) == 1
+    run_sync(db, Settings(dns_delete_delay=0, pihole_domains=""), [pi])
+    assert pi.records == {}
+
+
+def test_dns_page_lists_blocked_hostnames(client, monkeypatch):
+    s = get_settings()
+    for k, v in (("pihole_url", "http://pihole"), ("pihole_password", "x"), ("pihole_domains", "")):
+        monkeypatch.setattr(s, k, v)
+    monkeypatch.setattr(dns_sync, "build_providers", lambda s: [])
+    report(client, register(client), [container("app", labels("app.rs.local"))])
+    page = client.get("/ui/dns").text
+    assert "1 hostname dari label tidak didaftarkan" in page and "app.rs.local" in page
+    monkeypatch.setattr(s, "pihole_domains", "rs.local")
+    assert "tidak didaftarkan ke Pi-hole" not in client.get("/ui/dns").text
+
+
 # ---------- 2. pendaftaran node ----------
 def test_taken_name_needs_approval_and_old_agent_keeps_working(client):
     old = register(client, "vm-b")

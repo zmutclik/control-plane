@@ -43,6 +43,9 @@ Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ad
 
 - Hanya record yang **dibuat control-plane** (tercatat di tabel `dns_records`) yang boleh diubah
   atau dihapus. Record buatan manual **tidak pernah disentuh** (kecuali `CP_DNS_ADOPT_EXISTING=true`).
+- Label container hanya bisa mendaftarkan hostname ke Pi-hole untuk domain di `CP_PIHOLE_DOMAINS`. **Saat upgrade dari
+  versi tanpa setelan ini, isi dulu domainnya.** Bila tidak, record Pi-hole yang berasal dari label dihapus setelah
+  `CP_DNS_DELETE_DELAY`. Hostname yang tertahan terlihat di halaman **DNS**.
 - Satu hostname dimiliki **satu node**. Node lain yang memintanya lewat label tidak mengubah DNS sampai admin
   menekan **Pindahkan** di halaman **DNS**. Route yang dibuat di server boleh mengambil alih bila node lama sudah
   tidak memakai hostname itu.
@@ -68,7 +71,7 @@ labels:
   - control-plane.port=3000           # opsional bila container hanya punya 1 port
 
 # Pengaturan DNS per container
-  - control-plane.dns.internal=true   # Pi-hole  (default true)
+  - control-plane.dns.internal=true   # Pi-hole  (default true, domainnya harus ada di CP_PIHOLE_DOMAINS)
   - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas public)
   - control-plane.private.restrict=true  # route private hanya untuk LAN/Tailscale (default true)
   - control-plane.dns.public=true     # Cloudflare ke IP publik (default false)
@@ -219,6 +222,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
 | `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
+| `CP_PIHOLE_DOMAINS` | kosong | Domain (beserta subdomainnya) yang boleh didaftarkan ke Pi-hole lewat label, dipisah koma. Kosong = label tidak mendaftarkan apa pun. Route yang dibuat atau diedit di server tidak dibatasi |
 | `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
 | `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
 

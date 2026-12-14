@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     pihole_url: str = ""                 # mis. http://192.168.1.2
     pihole_password: str = ""            # password web / app password
     pihole_verify_tls: bool = True
+    # Domain yang boleh diterbitkan lewat label container, pisahkan dengan koma. Kosong = tidak ada.
+    # Route yang dibuat atau diedit di server tidak dibatasi.
+    pihole_domains: str = ""
 
     # ---------- Telegram ----------
     telegram_bot_token: str = ""         # dari @BotFather; kosong = bot dimatikan
@@ -68,6 +71,10 @@ class Settings(BaseSettings):
     @classmethod
     def _strip(cls, v: str) -> str:
         return v.strip()
+
+    def pihole_allows(self, host: str) -> bool:
+        domains = (d.strip().lower().lstrip("*.").rstrip(".") for d in self.pihole_domains.split(","))
+        return any(host == d or host.endswith("." + d) for d in domains if d)
 
     @property
     def cloudflare_dns_on(self) -> bool:
