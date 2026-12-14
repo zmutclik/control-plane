@@ -150,6 +150,7 @@ class RouteBase(BaseModel):
     container_port: int | None = None
     scheme: str | None = Field(None, pattern="^(http|https|h2c)$")
     pass_host_header: bool | None = None
+    skip_tls_verify: bool | None = Field(None, description="Jangan periksa sertifikat tujuan https (mis. Proxmox)")
     dns_internal: bool | None = None
     dns_public: bool | None = Field(None, description="Cloudflare menuju IP publik node")
     dns_private: bool | None = Field(None, description="Cloudflare menuju IP internal node, tanpa proxy")
@@ -215,6 +216,7 @@ class RouteOut(BaseModel):
     container_port: int | None
     scheme: str
     pass_host_header: bool
+    skip_tls_verify: bool
     dns_internal: bool
     dns_public: bool
     dns_private: bool

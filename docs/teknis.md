@@ -108,6 +108,13 @@ Menu **Sertifikat** > **Unggah sertifikat**, lalu isi sertifikat domain, CA bund
 - Dashboard memberi peringatan mulai 30 hari sebelum kedaluwarsa.
 - Pakai HTTPS atau VPN antara browser, server, dan agent, karena private key melewati koneksi itu.
 
+## Tujuan HTTPS dengan sertifikat buatan sendiri (mis. Proxmox)
+
+Traefik memeriksa sertifikat tujuan `https://`. Bila tidak dipercaya atau tidak memuat alamat tujuannya, browser mendapat
+500 dan log Traefik berisi `tls: failed to verify certificate`. Centang **Terima sertifikat buatan sendiri dari tujuan**
+di route itu. Di form **Tambah route manual** centang ini sudah aktif; matikan bila sertifikat tujuannya resmi.
+Lewat API (`skip_tls_verify`) bawaannya mati, dan label container tidak bisa menyalakannya.
+
 ## Coba di lab (satu mesin)
 
 ```bash

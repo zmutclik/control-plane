@@ -13,7 +13,7 @@ from .schemas import RouteCreate, RoutePatch
 
 _FIELDS = (
     "entrypoints", "middlewares", "priority", "tls", "cert_resolver", "target_url",
-    "container_name", "container_port", "scheme", "pass_host_header",
+    "container_name", "container_port", "scheme", "pass_host_header", "skip_tls_verify",
     "dns_internal", "dns_public", "dns_private", "private_restrict", "dns_proxied", "enabled",
 )
 
@@ -97,6 +97,7 @@ def reset_route(db: Session, route: Route, actor: str) -> None:
     if route.source != "label":
         raise HTTPException(400, "hanya route dari label yang bisa di-reset")
     route.overridden = False
+    route.skip_tls_verify = False  # tidak ada labelnya, jadi laporan agent tidak mengembalikannya
     route.enabled = True
     audit(db, actor, "route.reset", f"{route.node.name}/{route.name}")
     db.commit()
