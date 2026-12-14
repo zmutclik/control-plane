@@ -143,10 +143,20 @@ juga diterima:
 curl -fsSL https://control.rs.local/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b CP_INSTALL_DIR=/srv/cp-node sh
 ```
 
+Port 80 dan 443 VM harus kosong. Bila salah satunya sudah dipakai program lain, ganti port yang bentrok saja. Pilihannya
+disimpan di `.env`, jadi tidak perlu ditulis lagi saat memperbarui. Perintah ini juga bisa dijalankan di node yang sudah ada:
+```bash
+curl -fsSL https://control.rs.local/install.sh | sudo CP_HTTP_PORT=8080 sh
+```
+- `CP_HTTP_PORT` diganti: `https://` tetap normal. Yang hilang hanya pengalihan otomatis dari `http://`, karena port 80
+  dijawab program lain.
+- `CP_HTTPS_PORT` diganti: aplikasi harus dibuka dengan port itu, mis. `https://app.rs.local:8443`, karena DNS tidak
+  bisa menyimpan port. Link di UI sudah menyertakan port. Record Cloudflare yang memakai proxy hanya menerima
+  [port tertentu](https://developers.cloudflare.com/fundamentals/reference/network-ports/), mis. 8443.
+
 Cara manual dari repo tetap bisa: `cd deploy/node`, salin `.env.example` ke `.env`, lalu `docker compose up -d --build`.
 
-VM tidak menyimpan file config: route, middleware, dan sertifikat diatur di server. Port 80 dan 443 VM harus
-kosong. Aplikasi cukup diberi label atau dibuatkan route di UI, tanpa perlu ikut network khusus.
+VM tidak menyimpan file config: route, middleware, dan sertifikat diatur di server. Aplikasi cukup diberi label atau dibuatkan route di UI, tanpa perlu ikut network khusus.
 Node muncul otomatis di dashboard server.
 
 > Taruh server di belakang HTTPS (mis. Traefik di VM A) karena token dikirim di header.
@@ -235,6 +245,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_NODE_NAME` | hostname | Nama node |
 | `CP_INTERNAL_IP` | deteksi otomatis | IP untuk record Pi-hole |
 | `CP_PUBLIC_IP` / `CP_DETECT_PUBLIC_IP` | kosong / `false` | IP untuk record Cloudflare |
+| `CP_HTTP_PORT` / `CP_HTTPS_PORT` | `80` / `443` | Port Traefik di VM |
 | `CP_DOCKER_NETWORK` | `proxy` | Network yang dipakai Traefik |
 | `CP_TRAEFIK_FILE` | `/etc/traefik/dynamic/control-plane.yml` | File yang ditulis agent |
 | `CP_INTERVAL` | `15` | Detik antar laporan |

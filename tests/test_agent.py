@@ -49,7 +49,7 @@ def test_collector_ports():
 
 def test_agent_registers_reports_and_writes_traefik_file(client, tmp_path):
     cfg = AgentConfig(server_url="http://testserver", enroll_token="enroll-123", node_name="vm-c",
-                      internal_ip="10.0.0.12", traefik_file=tmp_path / "dyn" / "cp.yml", state_dir=tmp_path / "state")
+                      internal_ip="10.0.0.12", http_port=8080, traefik_file=tmp_path / "dyn" / "cp.yml", state_dir=tmp_path / "state")
     agent = Agent(cfg, docker_client=FakeDocker([ATTRS]), http=client)
 
     agent.sync_once()
@@ -61,6 +61,7 @@ def test_agent_registers_reports_and_writes_traefik_file(client, tmp_path):
     agent.sync_once()  # lapor applied hash
     node = client.get("/api/nodes", auth=ADMIN).json()[0]
     assert node["name"] == "vm-c" and node["host_info"]["os"] == "Ubuntu 24.04"
+    assert node["host_info"]["http_port"] == 8080 and node["host_info"]["https_port"] == 443
     assert node["config_hash"] == node["config_applied_hash"]
 
     # admin edit di server -> agent menerima perubahan

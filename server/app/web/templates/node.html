@@ -90,7 +90,7 @@
 </form></div></section>
 <details class="panel"><summary>Informasi VM</summary><div class="panel-body"><dl class="facts">
 <div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
-{% for k, t in [('hostname','Hostname'),('os','Sistem operasi'),('kernel','Kernel'),('arch','Arsitektur'),('cpus','CPU'),('mem_gb','RAM (GB)'),('docker','Docker')] if node.host_info.get(k) %}<div><dt>{{ t }}</dt><dd>{{ node.host_info[k] }}</dd></div>{% endfor %}
+{% for k, t in [('hostname','Hostname'),('os','Sistem operasi'),('kernel','Kernel'),('arch','Arsitektur'),('cpus','CPU'),('mem_gb','RAM (GB)'),('docker','Docker'),('http_port','Port HTTP'),('https_port','Port HTTPS')] if node.host_info.get(k) %}<div><dt>{{ t }}</dt><dd>{{ node.host_info[k] }}</dd></div>{% endfor %}
 </dl></div></details>
 <form id="hapus" method="post" action="/ui/nodes/{{ node.id }}/delete" data-confirm="Hapus node {{ node.name }}?" data-detail="{{ node.routes|length }} route ikut terhapus. Hentikan agent di VM dulu, karena agent yang masih jalan akan mendaftar lagi." data-action="Hapus node"></form>
 </div>

@@ -6,14 +6,14 @@ services:
     image: traefik:v3.6
     container_name: cp-traefik
     restart: unless-stopped
-    # Jaringan host: Traefik memakai port 80/443 VM dan bisa menghubungi container di network mana pun,
+    # Jaringan host: Traefik memakai port 80/443 VM (ganti lewat CP_HTTP_PORT/CP_HTTPS_PORT di .env) dan bisa menghubungi container di network mana pun,
     # jadi aplikasi tidak perlu ikut network khusus.
     network_mode: host
     command:
-      - --entrypoints.web.address=:80
+      - --entrypoints.web.address=:${CP_HTTP_PORT:-80}
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
-      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.address=:${CP_HTTPS_PORT:-443}
       - --providers.file.directory=/etc/traefik/dynamic
       - --providers.file.watch=true
       - --global.checknewversion=false
