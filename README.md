@@ -57,7 +57,8 @@ Buka `http://<alamat-server>:8040`, lalu login sebagai `admin`.
 ## Menambah VM
 
 1. Buka halaman **Node**, klik **Tambah node**, lalu salin perintahnya.
-2. Jalankan perintah itu di VM baru. Port 80 dan 443 di VM itu harus belum dipakai.
+2. Jalankan perintah itu di VM baru. Port 80 dan 443 di VM itu harus belum dipakai. Bila sudah dipakai,
+   tambahkan `CP_HTTP_PORT=8080` atau `CP_HTTPS_PORT=8443` setelah `sudo`.
 3. Masukkan `CP_ENROLL_TOKEN` saat diminta.
 
 VM muncul di halaman **Node** dalam beberapa detik. Klik **Setujui** bila diminta. Untuk memperbarui agent, jalankan

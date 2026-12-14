@@ -163,3 +163,17 @@ def test_hostname_links(client):
     assert host_url(Route(rule="Host(`a.b`) && PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b/api"
     assert host_url(Route(rule="Host(`a.b`) && !PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b"
     assert host_url(Route(rule="", tls=True), "evil/@x") == ""
+
+
+def test_host_url_uses_node_port():
+    from app.models import Node, Route
+    from app.web.routes import host_url
+
+    def url(info, tls=True):
+        return host_url(Route(rule="Host(`a.b`) && PathPrefix(`/x`)", tls=tls, node=Node(host_info=info)), "a.b")
+
+    ports = {"http_port": 8080, "https_port": 8443}
+    assert url(ports) == "https://a.b:8443/x" and url(ports, tls=False) == "http://a.b:8080/x"
+    assert url({"http_port": 8080, "https_port": 443}) == "https://a.b/x"
+    for bad in (None, "8443", "@evil.com", True, 0, 70000):  # agent lama, atau isi laporan yang aneh
+        assert url({"https_port": bad}) == "https://a.b/x"

@@ -31,3 +31,25 @@ def test_bundle_needs_enroll_token(anon):
 
 def test_add_node_page_shows_command(client):
     assert "curl -fsSL http://testserver/install.sh | sudo sh" in client.get("/ui/add-node").text
+
+
+def check_port(anon, port, ss="", pid="0"):
+    """Jalankan check_port dari skrip dengan ss dan docker tiruan."""
+    script = anon.get("/install.sh").text.rsplit("\nmain\n", 1)[0]
+    script += f"""
+ss() {{ printf '%s' '{ss}'; }}
+docker() {{ echo {pid}; }}
+check_port CP_HTTP_PORT '{port}' 8080
+"""
+    return subprocess.run(["sh"], input=script, text=True, capture_output=True)
+
+
+def test_install_port_check(anon):
+    for bad in ("", "0", "080", "abc", "80;id", "65536", "999999999999999999999"):
+        assert check_port(anon, bad).returncode == 1, bad
+    assert check_port(anon, "8080").returncode == 0
+
+    line = 'LISTEN 0 511 *:80 *:* users:(("nginx",pid=123,fd=6))'
+    r = check_port(anon, "80", ss=line, pid="12")
+    assert r.returncode == 1 and "nginx" in r.stderr and "sudo CP_HTTP_PORT=8080 sh" in r.stderr
+    assert check_port(anon, "80", ss=line, pid="123").returncode == 0  # dipegang cp-traefik sendiri

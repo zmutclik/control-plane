@@ -3,7 +3,7 @@
 {% block content %}
 <div class="head"><div><p class="crumb"><a href="/">Node</a> / Tambah node</p><h1>Tambah node</h1><p>Jalankan satu perintah di VM, lalu VM itu mendaftar sendiri.</p></div></div>
 <ol class="steps">
-<li class="stack"><h2>Jalankan di VM baru</h2><p>Port 80 dan 443 VM harus kosong. Docker dipasang otomatis bila belum ada.</p>
+<li class="stack"><h2>Jalankan di VM baru</h2><p>Port 80 dan 443 VM harus kosong; bila sudah dipakai, lihat <b>Opsi lain</b>. Docker dipasang otomatis bila belum ada.</p>
 <div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
 <p class="mute">Saat diminta, masukkan isi <code>CP_ENROLL_TOKEN</code> dari server, lalu tekan Enter untuk folder bawaan.</p></li>
 <li class="stack"><h2>Periksa</h2><p>Node muncul di <a href="/">daftar node</a> dalam beberapa detik. Bila tidak muncul, lihat log agent:</p>
@@ -12,6 +12,9 @@
 <details class="panel"><summary>Opsi lain</summary><div class="panel-body stack">
 <p><b>Nama node</b> mengikuti hostname VM dan harus berbeda di tiap VM. Untuk menentukan sendiri:</p>
 <div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo CP_NODE_NAME=vm-b sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
+<p><b>Port 80 atau 443 sudah dipakai:</b> tentukan port lain. Cukup isi yang bentrok saja.</p>
+<div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo CP_HTTP_PORT=8080 CP_HTTPS_PORT=8443 sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
+<p class="mute">Bila port HTTPS diganti, aplikasi dibuka dengan port itu, misalnya <code>https://app.rs.local:8443</code>.</p>
 <p><b>Memperbarui agent:</b> jalankan lagi perintah pertama. Pengaturan lama tetap dipakai.</p>
 <p><b>Mengganti folder:</b> tambahkan <code>CP_INSTALL_DIR=/folder/baru</code> setelah <code>sudo</code>. Bawaannya <code>/opt/control-plane-node</code>.</p>
 </div></details>

@@ -3,6 +3,7 @@
 #
 #   curl -fsSL __SERVER_URL__/install.sh | sudo sh
 #   curl -fsSL __SERVER_URL__/install.sh | sudo CP_ENROLL_TOKEN=... CP_NODE_NAME=vm-b CP_INSTALL_DIR=/srv/cp-node sh
+#   curl -fsSL __SERVER_URL__/install.sh | sudo CP_HTTP_PORT=8080 CP_HTTPS_PORT=8443 sh   # bila 80/443 sudah dipakai
 #
 # Aman dijalankan ulang: pengaturan lama dipertahankan, agent diperbarui ke versi server.
 set -eu
@@ -22,6 +23,25 @@ get_env() {
   [ -f "$ENV_FILE" ] || return 0
   sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r' |
     sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//' -e "s/^'\(.*\)'\$/\1/" -e 's/^"\(.*\)"$/\1/'
+}
+
+# Seperti get_env, tetapi juga membaca .env pemasangan lama yang belum disalin ke folder baru
+saved_env() {
+  if [ ! -f "$ENV_FILE" ] && [ -n "$old" ]; then (ENV_FILE="$old/.env"; get_env "$1"); else get_env "$1"; fi
+}
+
+# check_port <variabel> <port> <contoh pengganti> [isian lain untuk contoh perintah]
+check_port() {
+  case "$2" in ''|0*|*[!0-9]*|??????*) die "$1 harus berupa angka 1 sampai 65535 (diisi: '$2')" ;; esac
+  [ "$2" -le 65535 ] || die "$1 harus berupa angka 1 sampai 65535 (diisi: '$2')"
+  has ss || return 0
+  # Port yang dipegang Traefik node ini sendiri tidak dihitung bentrok
+  pid="$(docker inspect cp-traefik --format '{{.State.Pid}}' 2>/dev/null || true)"
+  busy="$(ss -ltnpH "( sport = :$2 )" | grep -v "pid=${pid:-0}," || true)"
+  [ -z "$busy" ] || die "port $2 sudah dipakai program lain:
+$busy
+Hentikan program itu, atau pakai port lain, misalnya:
+  curl -fsSL $SERVER_URL/install.sh | sudo ${4:-}$1=$3 sh"
 }
 
 set_env() {
@@ -86,12 +106,6 @@ main() {
   docker info >/dev/null 2>&1 || die "Docker tidak berjalan. Coba: systemctl start docker"
   docker compose version >/dev/null 2>&1 || die "plugin 'docker compose' belum terpasang"
 
-  if [ -z "$(docker ps -q --filter name='^/cp-traefik$')" ] && has ss; then
-    busy="$(ss -ltnH '( sport = :80 or sport = :443 )')"
-    [ -z "$busy" ] || die "port 80 atau 443 sudah dipakai program lain:
-$busy"
-  fi
-
   # Pemasangan yang sudah ada: folder compose-nya tercatat di label container
   old="$(docker inspect cp-agent --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null || true)"
   old_dir="${old%/deploy/node}"
@@ -106,6 +120,15 @@ $busy"
     [ -n "$TOKEN" ] || ask_token
     ask_dir
   fi
+
+  # Diperiksa sebelum ada yang diubah di VM
+  HTTP_PORT="${CP_HTTP_PORT:-$(saved_env CP_HTTP_PORT)}"
+  HTTPS_PORT="${CP_HTTPS_PORT:-$(saved_env CP_HTTPS_PORT)}"
+  HTTP_PORT="${HTTP_PORT:-80}"
+  HTTPS_PORT="${HTTPS_PORT:-443}"
+  check_port CP_HTTP_PORT "$HTTP_PORT" 8080
+  check_port CP_HTTPS_PORT "$HTTPS_PORT" 8443 "CP_HTTP_PORT=$HTTP_PORT "
+  [ "$HTTP_PORT" != "$HTTPS_PORT" ] || die "CP_HTTP_PORT dan CP_HTTPS_PORT tidak boleh sama"
 
   # Pindah folder, atau dulu dipasang manual dari repo: pakai lagi .env-nya
   (umask 022; mkdir -p "$NODE_DIR")
@@ -138,6 +161,8 @@ $busy"
 
   set_env CP_SERVER_URL "$SERVER_URL"
   set_env CP_ENROLL_TOKEN "$TOKEN"
+  set_env CP_HTTP_PORT "$HTTP_PORT"
+  set_env CP_HTTPS_PORT "$HTTPS_PORT"
   [ -z "${CP_NODE_NAME:-}" ] || set_env CP_NODE_NAME "$CP_NODE_NAME"
   [ -z "${CP_INTERNAL_IP:-}" ] || set_env CP_INTERNAL_IP "$CP_INTERNAL_IP"
   [ -z "${CP_PUBLIC_IP:-}" ] || set_env CP_PUBLIC_IP "$CP_PUBLIC_IP"

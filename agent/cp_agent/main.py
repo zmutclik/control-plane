@@ -40,6 +40,8 @@ class AgentConfig:
     internal_ip: str = field(default_factory=lambda: os.environ.get("CP_INTERNAL_IP", ""))
     public_ip: str = field(default_factory=lambda: os.environ.get("CP_PUBLIC_IP", ""))
     detect_public_ip: bool = field(default_factory=lambda: _env_bool("CP_DETECT_PUBLIC_IP", False))
+    http_port: int = field(default_factory=lambda: int(os.environ.get("CP_HTTP_PORT") or 80))
+    https_port: int = field(default_factory=lambda: int(os.environ.get("CP_HTTPS_PORT") or 443))
     docker_network: str = field(default_factory=lambda: os.environ.get("CP_DOCKER_NETWORK", "proxy"))
     traefik_file: Path = field(default_factory=lambda: Path(os.environ.get("CP_TRAEFIK_FILE", "/etc/traefik/dynamic/control-plane.yml")))
     state_dir: Path = field(default_factory=lambda: Path(os.environ.get("CP_STATE_DIR", "/var/lib/cp-agent")))
@@ -134,7 +136,7 @@ class Agent:
             "public_ip": self.detect_public_ip(),
             "docker_network": self.cfg.docker_network,
             "applied_hash": self._applied_hash(),
-            "host": host_info(self.docker),
+            "host": {**host_info(self.docker), "http_port": self.cfg.http_port, "https_port": self.cfg.https_port},
             "containers": collect_containers(self.docker),
         }
 

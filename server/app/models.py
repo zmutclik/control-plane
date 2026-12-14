@@ -69,6 +69,11 @@ class Node(Base):
             return []
         return [{"iface": str(i.get("iface", "")), "ip": str(i["ip"])} for i in ips if isinstance(i, dict) and i.get("ip")]
 
+    def web_port(self, tls: bool) -> int:
+        """Port Traefik di VM menurut agent. Agent versi lama tidak melaporkannya dan selalu memakai 80/443."""
+        port = (self.host_info or {}).get("https_port" if tls else "http_port")
+        return port if type(port) is int and 0 < port < 65536 else (443 if tls else 80)
+
     @property
     def effective_public_ip(self) -> str:
         return self.public_ip_override or self.public_ip

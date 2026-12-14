@@ -77,7 +77,9 @@ def host_url(r: Route, host: str) -> str:
         return ""
     # Route yang dibatasi ke satu path akan 404 di "/", jadi sertakan path-nya
     paths = re.findall(r"(?<![!A-Za-z])Path(?:Prefix)?\(\s*[`\"](/[^`\"]*)[`\"]\s*\)", r.rule)
-    return f"{'https' if r.tls else 'http'}://{host}{quote(paths[0]) if len(paths) == 1 else ''}"
+    port = r.node.web_port(r.tls) if r.node else 0
+    suffix = "" if port in (0, 443 if r.tls else 80) else f":{port}"
+    return f"{'https' if r.tls else 'http'}://{host}{suffix}{quote(paths[0]) if len(paths) == 1 else ''}"
 
 
 # Pesan sukses dipilih lewat kode, supaya isi URL tidak bisa menampilkan teks sembarang
