@@ -20,7 +20,7 @@
 <label class="check"><input type="radio" name="cf_target" value="public" {{ 'checked' if current == 'public' }}><span>Publik<span>{% if node.effective_public_ip %}Ke {{ node.effective_public_ip }}, bisa dibuka dari internet.{% else %}Isi dulu IP publik di <a href="/ui/nodes/{{ node.id }}#setelan">Pengaturan node</a>.{% endif %}</span></span></label>
 </div>{% if not cf_dns %}<p class="hint">DNS Cloudflare masih mati. <a href="/ui/certificates/cloudflare">Cara menyalakan</a></p>{% endif %}</fieldset>{% endmacro %}
 
-{% macro tujuan(r) %}{% if r.target_url %}<code>{{ r.target_url }}</code>{% else %}<code>{{ r.container_name }}:{{ r.container_port or 'otomatis' }}</code>{% endif %}{% endmacro %}
+{% macro tujuan(r) %}{% if not (r.target_url or r.container_name) %}<span class="mute">tidak ada, DNS saja</span>{% elif r.target_url %}<code>{{ r.target_url }}</code>{% else %}<code>{{ r.container_name }}:{{ r.container_port or 'otomatis' }}</code>{% endif %}{% endmacro %}
 
 {% macro host_link(h, u) %}<code>{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer" title="Buka {{ u }} di tab baru">{{ h }}</a>{% else %}{{ h }}{% endif %}</code>{% endmacro %}
 

@@ -2,7 +2,7 @@
 {% import "_macros.html" as m with context %}
 {% block title %}{{ r.name }} - control-plane{% endblock %}
 {% block content %}
-{% set st = route_state(r) %}
+{% set st = route_state(r) %}{% set no_target = not (r.target_url or r.container_name) %}
 <div class="head"><div><p class="crumb"><a href="/ui/nodes">Node</a> / <a href="/ui/nodes/{{ r.node_id }}#route">{{ r.node.name }}</a> / {{ r.name }}</p>
 <div class="title"><h1>{{ r.name }}</h1>{{ m.status_route(r) }}</div>{% if st.level != 'ok' %}<p>{{ st.help }}</p>{% endif %}</div></div>
 
@@ -13,16 +13,18 @@
 {% else %}<span class="st warn">Belum ada sertifikat, browser akan memberi peringatan</span> <a href="/ui/certificates">Tambah sertifikat</a>{% endif %}</li>
 {% else %}<li><code>{{ r.rule }}</code></li>{% endfor %}</ul></section>
 
+{% if r.source == 'node' %}<div class="note"><div><b>Route DNS node.</b> Dibuat server karena <code>CP_NODE_DNS_DOMAIN</code> diisi. Hostname-nya mengikuti nama node dan tidak bisa diubah. Route ini tidak bisa dihapus, tetapi bisa dinonaktifkan.</div></div>{% endif %}
 {% if r.source == 'label' %}<div class="note"><div>{% if r.overridden %}<b>Sudah diedit di server.</b> Label container tidak lagi berpengaruh.{% else %}Route ini dari label container. Setelah disimpan di sini, label diabaikan.{% endif %}</div>
 {% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" data-op data-confirm="Kembalikan ke nilai label?" data-detail="Editan di sini hilang dan route diaktifkan lagi." data-action="Kembalikan"><button class="btn small">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
 
 <form method="post" action="/ui/routes/{{ r.id }}" data-op class="stack wide">
 <section class="panel"><div class="panel-body"><div class="fields">
 <label class="check"><input type="checkbox" name="enabled" value="true" {{ 'checked' if r.enabled }}><span>Route aktif</span></label>
-<div class="field" data-hosts hidden><label for="hosts">Hostname</label><input type="text" id="hosts" pattern="\s*[A-Za-z0-9._\-]+(\s*,\s*[A-Za-z0-9._\-]+)*\s*" title="Hostname saja, tanpa http:// dan tanpa garis miring" autocomplete="off" spellcheck="false" aria-describedby="hosts-h"><p class="hint" id="hosts-h">Pisahkan dengan koma bila lebih dari satu. <button type="button" class="link" data-userule>Tulis aturan Traefik</button></p></div>
-<div class="field" data-rule><label for="rule">Aturan Traefik</label><input type="text" id="rule" name="rule" value="{{ r.rule }}" required spellcheck="false" style="font-family:var(--mono);font-size:14px" aria-describedby="rule-h"><p class="hint" id="rule-h">Contoh: <code>Host(`a.rs.local`) || Host(`b.rs.local`)</code></p></div>
+{% if r.source == 'node' %}<input type="hidden" name="rule" value="{{ r.rule }}">{% else %}<div class="field" data-hosts hidden><label for="hosts">Hostname</label><input type="text" id="hosts" pattern="\s*[A-Za-z0-9._\-]+(\s*,\s*[A-Za-z0-9._\-]+)*\s*" title="Hostname saja, tanpa http:// dan tanpa garis miring" autocomplete="off" spellcheck="false" aria-describedby="hosts-h"><p class="hint" id="hosts-h">Pisahkan dengan koma bila lebih dari satu. <button type="button" class="link" data-userule>Tulis aturan Traefik</button></p></div>
+<div class="field" data-rule><label for="rule">Aturan Traefik</label><input type="text" id="rule" name="rule" value="{{ r.rule }}" required spellcheck="false" style="font-family:var(--mono);font-size:14px" aria-describedby="rule-h"><p class="hint" id="rule-h">Contoh: <code>Host(`a.rs.local`) || Host(`b.rs.local`)</code></p></div>{% endif %}
 <fieldset><legend>Diteruskan ke</legend><div class="inline">
-<label class="check"><input type="radio" name="target_kind" value="container" {{ 'checked' if not r.target_url }}><span>Container</span></label>
+{% if r.source == 'node' %}<label class="check"><input type="radio" name="target_kind" value="none" {{ 'checked' if no_target }}><span>Tidak ada (DNS saja)</span></label>{% endif %}
+<label class="check"><input type="radio" name="target_kind" value="container" {{ 'checked' if not r.target_url and not (no_target and r.source == 'node') }}><span>Container</span></label>
 <label class="check"><input type="radio" name="target_kind" value="url" {{ 'checked' if r.target_url }}><span>Alamat lain (URL)</span></label></div></fieldset>
 <div data-kind="container" class="two">
 <div class="field"><label for="cn">Container</label><select id="cn" name="container_name" required><option value="">Pilih container</option>
@@ -30,7 +32,7 @@
 {% if r.container_name and r.container_name not in r.node.containers|map(attribute='name') %}<option value="{{ r.container_name }}" selected>{{ r.container_name }} (tidak ditemukan)</option>{% endif %}</select></div>
 <div class="field"><label for="cp">Port container</label><input type="text" id="cp" name="container_port" inputmode="numeric" pattern="[0-9]{1,5}" title="Angka port, misalnya 8080" value="{{ r.container_port or '' }}" placeholder="otomatis"></div></div>
 <div data-kind="url" class="field"><label for="tu">Alamat tujuan</label><input type="text" id="tu" name="target_url" required value="{{ r.target_url }}" pattern="\s*(https?|h2c)://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"></div>
-<label class="check"><input type="checkbox" name="skip_tls_verify" value="true" {{ 'checked' if r.skip_tls_verify }}><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
+<label class="check" data-target><input type="checkbox" name="skip_tls_verify" value="true" {{ 'checked' if r.skip_tls_verify }}><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
 </div></div></section>
 
 <section class="panel"><div class="panel-head"><h2>DNS</h2></div><div class="panel-body"><div class="fields">
@@ -49,8 +51,8 @@
 <div class="field" data-kind="container"><label for="sc">Protokol ke container</label><select id="sc" name="scheme">{% for sc in ['http','https','h2c'] %}<option {{ 'selected' if r.scheme == sc }}>{{ sc }}</option>{% endfor %}</select></div>
 <label class="check"><input type="checkbox" name="pass_host_header" value="true" {{ 'checked' if r.pass_host_header }}><span>Teruskan hostname asli ke aplikasi</span></label>
 </div></div></details>
-<div class="savebar"><button class="btn primary">Simpan</button><a class="btn" href="/ui/nodes/{{ r.node_id }}#route">Batal</a>{% if r.source != 'label' %}<button class="btn danger" form="hapus">Hapus route</button>{% endif %}</div>
+<div class="savebar"><button class="btn primary">Simpan</button><a class="btn" href="/ui/nodes/{{ r.node_id }}#route">Batal</a>{% if r.source == 'manual' %}<button class="btn danger" form="hapus">Hapus route</button>{% endif %}</div>
 </form>
 
-{% if r.source != 'label' %}<form id="hapus" method="post" action="/ui/routes/{{ r.id }}/delete" data-op data-confirm="Hapus route {{ r.name }}?" data-detail="Hostname ini tidak bisa dibuka lagi. {{ dns_removal }}" data-action="Hapus route"></form>{% endif %}
+{% if r.source == 'manual' %}<form id="hapus" method="post" action="/ui/routes/{{ r.id }}/delete" data-op data-confirm="Hapus route {{ r.name }}?" data-detail="Hostname ini tidak bisa dibuka lagi. {{ dns_removal }}" data-action="Hapus route"></form>{% endif %}
 {% endblock %}

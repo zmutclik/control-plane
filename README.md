@@ -41,7 +41,7 @@ Buka `.env`, lalu isi:
 | `CP_SECRET_KEY` | Kunci pengaman data. Buat dengan perintah yang sama, tetapi nilainya harus berbeda |
 | `CP_PIHOLE_URL`, `CP_PIHOLE_PASSWORD` | Alamat dan password Pi-hole. Kosongkan keduanya bila tidak dipakai |
 | `CP_PIHOLE_DOMAINS` | Domain yang boleh didaftarkan ke Pi-hole lewat label container, misalnya `rs.local`. Kosong = label tidak mendaftarkan apa pun |
-| `CP_NODE_DNS_DOMAIN` | DNS node seperti MagicDNS, misalnya `node.rs.local`: tiap node mendapat `nama-node.node.rs.local` menuju IP internalnya, di Pi-hole dan Cloudflare. Kosong = mati |
+| `CP_NODE_DNS_DOMAIN` | DNS node seperti MagicDNS, misalnya `node.rs.local`: tiap node mendapat route `dns-node` untuk `nama-node.node.rs.local` menuju IP internalnya, di Pi-hole dan Cloudflare. Route-nya bisa diedit, tetapi tidak bisa dihapus. Kosong = mati |
 
 Server tidak mau jalan bila isian password, token, atau kunci masih memakai nilai contoh atau kosong. Yang boleh kosong hanya password `operator`.
 

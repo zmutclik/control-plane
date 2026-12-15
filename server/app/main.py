@@ -18,7 +18,7 @@ from .auth import ensure_session_key, require_login
 from .certs import decrypt_key
 from .config import get_settings, require_own_secrets
 from .db import SessionLocal, init_db
-from .dns.sync import DnsSyncWorker
+from .dns.sync import DnsSyncWorker, ensure_node_routes
 from .dns.traffic import TrafficLogger
 from .inventory import audit
 from .models import AppSetting, Certificate
@@ -46,6 +46,8 @@ async def lifespan(_: FastAPI):
         if app_settings.purge_cloudflare(db, s):
             audit(db, "server", "cloudflare.purge", "token di database dihapus, sekarang dari CP_CLOUDFLARE_API_TOKEN")
             db.commit()
+        ensure_node_routes(db, s)  # langsung terlihat setelah CP_NODE_DNS_DOMAIN diubah, tanpa menunggu sync DNS
+        db.commit()
     worker = DnsSyncWorker(SessionLocal, s.dns_sync_interval)
     worker.start()
     acme = AcmeWorker(SessionLocal)

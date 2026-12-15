@@ -109,6 +109,7 @@
       const on = el.dataset.kind === v; el.hidden = !on;
       $$("input,select", el).forEach(i => i.disabled = !on);
     });
+    $$("[data-target]").forEach(el => el.hidden = v === "none");  // route DNS node tanpa tujuan
   };
   if (kind.length) { kind.forEach(k => k.onchange = sync); sync(); }
 

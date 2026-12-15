@@ -112,7 +112,7 @@ class Route(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     node_id: Mapped[int] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(255))
-    source: Mapped[str] = mapped_column(String(20), default="manual")  # label | manual
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # label | manual | node (DNS node, dibuat server)
     # True = sudah diedit di server; label container tidak akan menimpa lagi
     overridden: Mapped[bool] = mapped_column(Boolean, default=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)

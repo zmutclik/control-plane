@@ -84,6 +84,46 @@ def node_hostname(node: Node, domain: str) -> str:
     return host if label and domain and is_hostname(host) else ""
 
 
+NODE_ROUTE = "dns-node"
+
+
+def ensure_node_routes(db: Session, s: Settings) -> None:
+    """Satu route DNS node (source "node") untuk tiap node yang disetujui selama CP_NODE_DNS_DOMAIN berlaku.
+
+    Hostname-nya selalu <nama-node>.<domain>; isian lain boleh diedit pengguna, tetapi route-nya tidak bisa dihapus.
+    Bawaannya tanpa tujuan, jadi hanya membuat record Pi-hole dan Cloudflare private. Bila domain dikosongkan, route-nya
+    dihapus dan record-nya ikut dihapus seperti record lama lainnya. Commit dilakukan pemanggil.
+    """
+    from ..inventory import audit, refresh_node_config
+    from ..labels import host_rule
+
+    domain = s.node_dns_zone
+    for node in db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)):
+        host = node_hostname(node, domain)
+        own = [r for r in node.routes if r.source == "node"]
+        changed = False
+        for r in own[1:] if host else own:  # domain mati atau nama node tidak bisa dijadikan hostname
+            node.routes.remove(r)
+            audit(db, "dns-sync", "route.deleted", f"{node.name}/{r.name} (DNS node)")
+            changed = True
+        if host and not own:
+            names = {r.name for r in node.routes}
+            name = next(n for n in (NODE_ROUTE, *(f"{NODE_ROUTE}-{i}" for i in range(2, 100))) if n not in names)
+            node.routes.append(Route(
+                name=name, source="node", rule=host_rule([host]), middlewares=[],
+                entrypoints=[e.strip() for e in s.default_entrypoints.split(",") if e.strip()],
+                cert_resolver=s.default_cert_resolver, dns_internal=True, dns_private=True,
+            ))
+            audit(db, "dns-sync", "route.create", f"{node.name}/{name} {host} (DNS node)")
+            changed = True
+        elif host and own[0].rule != (rule := host_rule([host])):  # domain berubah
+            own[0].rule, changed = rule, True
+            audit(db, "dns-sync", "route.update", f"{node.name}/{own[0].name} {host} (DNS node)")
+        if changed:
+            db.flush()
+            refresh_node_config(db, node, "dns-sync")
+
+
 @dataclass(frozen=True)
 class Claim:
     """Permintaan satu node atas satu hostname."""
@@ -121,13 +161,8 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
 
     nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)
                        .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
-    domain = s.node_dns_zone
     for node in nodes:
         ip_int = node.effective_internal_ip
-        if domain and is_ip(ip_int) and (host := node_hostname(node, domain)):
-            # diatur di env server, jadi tidak dibatasi CP_PIHOLE_DOMAINS
-            put("pihole", node, True, DesiredRecord(host, ip_int))
-            put("cloudflare", node, True, DesiredRecord(host, ip_int, proxied=False))
         for r in node.routes:
             if not r.enabled:
                 continue
@@ -135,7 +170,7 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
                 if not is_hostname(host):
                     log.warning("hostname %r di node %s tidak valid, DNS-nya dilewati", host, node.name)
                     continue
-                trusted = r.source == "manual" or r.overridden
+                trusted = r.source != "label" or r.overridden  # route DNS node diatur lewat env server
                 if r.dns_internal and is_ip(ip_int):
                     put("pihole", node, trusted, DesiredRecord(host, ip_int))
                 if is_ip(r.cf_ip):
@@ -347,6 +382,7 @@ def _run_sync(db: Session, s: Settings | None, providers: list[DnsProvider] | No
     providers = build_providers(s) if own else providers
     try:
         with _owner_lock:
+            ensure_node_routes(db, s)
             desired = desired_records(db, s)
             db.commit()  # simpan pemilik hostname sebelum memanggil jaringan, supaya database tidak terkunci lama
         for p in providers:

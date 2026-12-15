@@ -23,17 +23,6 @@
 {%- else %}<a href="/ui/certificates/cloudflare">Hubungkan Cloudflare</a>{% endif %}</span></td></tr>
 </tbody></table></div></section>
 
-<section class="panel" id="node-dns"><div class="panel-head"><div><h2>DNS node</h2><p>Setiap node yang disetujui mendapat <code>nama-node.domain</code> menuju IP internalnya. Di Cloudflare IP ini terlihat publik.</p></div>
-<span class="st {{ 'ok' if node_dns.domain else 'bad' if node_dns.invalid }}">{{ 'Aktif' if node_dns.domain else 'Domain salah' if node_dns.invalid else 'Nonaktif' }}</span></div>
-<div class="panel-body"><p class="mute">{% if node_dns.domain %}Domain <code>{{ node_dns.domain }}</code> dari <code>CP_NODE_DNS_DOMAIN</code> di server.
-{%- elif node_dns.invalid %}<code>CP_NODE_DNS_DOMAIN</code> di server bukan domain yang benar, contoh: <code>node.rs.local</code>.
-{%- else %}Isi <code>CP_NODE_DNS_DOMAIN</code> di server, misalnya <code>node.rs.local</code>, untuk menyalakannya.{% endif %}</p>
-{% if node_dns.hosts %}<div class="scroll"><table class="cards"><thead><tr><th>Node</th><th>Hostname</th><th>IP internal</th></tr></thead><tbody>
-{% for h in node_dns.hosts %}<tr><td><a class="name" href="/ui/nodes/{{ h.node.id }}">{{ h.node.name }}</a></td>
-<td data-l="Hostname">{% if h.host %}{{ m.host_link(h.host, h.url) }}{% else %}<span class="mute">Nama node tidak bisa dijadikan hostname</span>{% endif %}</td>
-<td data-l="IP internal" class="num">{{ h.ip or '-' }}{% if not h.ip %} <span class="mute">belum diketahui, record tidak dibuat</span>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>{% endif %}</div></section>
-
 {% if last and (pihole or cf) %}
 <details class="panel" {{ 'open' if last.errors }}><summary>Sync terakhir <span class="st {{ 'bad' if last.errors else 'ok' }}">{{ '%d error'|format(last.errors|length) if last.errors else '%d perubahan'|format(last.actions|length) if last.actions else 'Semua sudah sesuai' }}</span></summary>
 <ul class="log">{% for e in last.errors %}<li class="t-bad">{{ e }}</li>{% endfor %}{% for a in last.actions %}<li>{{ a }}</li>{% endfor %}<li class="mute">{{ last.started.strftime('%Y-%m-%d %H:%M:%S') }} (waktu server)</li></ul></details>
@@ -44,7 +33,7 @@
 {% if records %}<div class="scroll"><table class="cards" id="tbl-dns"><thead><tr><th>Hostname</th><th>Menuju</th><th>Route</th><th>Diperbarui</th></tr></thead><tbody>
 {% for name, rs in records|groupby('name') %}<tr><td>{{ m.host_link(name, (urls or {}).get(name)) }}</td>
 <td data-l="Menuju"><span>{% for d in rs %}<span class="blk"><span class="num">{{ d.content }}</span> <span class="mute">{{ d.type }}, {{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}.get(d.provider, d.provider) }}{{ ' lewat proxy' if d.proxied }}</span></span>{% endfor %}</span></td>
-<td data-l="Route"><span>{% for h in node_dns.hosts if h.host == name %}<a href="/ui/nodes/{{ h.node.id }}" class="blk">Node {{ h.node.name }}</a>{% endfor %}{% for r in (host_routes or {}).get(name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" class="blk">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}{% if not node_dns.hosts|selectattr('host', 'eq', name)|list %}<span class="mute">-</span>{% endif %}{% endfor %}</span></td>
+<td data-l="Route"><span>{% for r in (host_routes or {}).get(name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" class="blk">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', DNS node' if r.source == 'node' }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
 <td data-l="Diperbarui" class="mute">{{ m.waktu(rs|map(attribute='updated_at')|max) }}</td></tr>
 {% endfor %}
 </tbody></table></div><div class="empty" id="none-dns" hidden><h3>Tidak ada record yang cocok</h3></div>

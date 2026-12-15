@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import httpx
+from sqlalchemy import select
 
 from app.config import Settings
 from app.dns.base import DesiredRecord, ProviderRecord
@@ -8,7 +9,7 @@ from app.dns.cloudflare import CloudflareProvider
 from app.dns.pihole import PiholeProvider
 from app.dns import sync as dns_sync
 from app.dns.sync import prune_audit, run_sync
-from app.models import AuditLog, DnsRecord, utcnow
+from app.models import AuditLog, DnsRecord, Route, utcnow
 from conftest import ADMIN, container, register, report
 
 
@@ -265,29 +266,55 @@ def _records(p):
 
 
 def test_node_dns_like_magicdns(client, db, monkeypatch):
+    """CP_NODE_DNS_DOMAIN membuat route DNS node: tanpa tujuan, Pi-hole dan Cloudflare private."""
     token = register(client, "VM_Lab.1")
-    report(client, token, [])  # tanpa route: DNS node tidak bergantung pada route
+    report(client, token, [])
     pi, cf = FakeProvider("pihole"), FakeProvider("cloudflare", zone="rs.id")
+    settings = Settings(dns_delete_delay=0)
+    monkeypatch.setattr(dns_sync, "get_settings", lambda: settings)  # sync di background memakai setelan yang sama
 
     def sync(domain):
-        assert not run_sync(db, Settings(dns_delete_delay=0, node_dns_domain=domain), [pi, cf]).errors
+        settings.node_dns_domain = domain
+        assert not run_sync(db, settings, [pi, cf]).errors
+        db.expire_all()
+
+    def node_routes():
+        return list(db.scalars(select(Route).where(Route.source == "node")))
 
     sync("")
-    assert pi.records == cf.records == {}
+    assert pi.records == cf.records == {} and node_routes() == []
     sync("bukan domain!")
-    assert pi.records == cf.records == {}
+    assert pi.records == cf.records == {} and node_routes() == []
     sync(" Node.RS.id. ")
     assert _records(pi) == _records(cf) == {("vm-lab-1.node.rs.id", "10.0.0.11", False)}
+    [r] = node_routes()
+    assert (r.name, r.rule, r.target_url, r.container_name) == ("dns-node", "Host(`vm-lab-1.node.rs.id`)", "", "")
+    sync("node.rs.id")
+    assert len(node_routes()) == 1  # tidak dibuat dobel
 
-    from app.web import routes  # noqa: PLC0415
-    monkeypatch.setattr(routes, "get_settings", lambda: Settings(node_dns_domain="node.rs.id"))
-    page = client.get("/ui/dns", auth=ADMIN).text
-    assert "vm-lab-1.node.rs.id" in page and "Node VM_Lab.1" in page and ">Aktif<" in page
-    # bisa diklik, di tabel DNS node dan di tabel record
-    assert page.count('href="http://vm-lab-1.node.rs.id/"') == 2
-    monkeypatch.setattr(routes, "get_settings", lambda: Settings(node_dns_domain="x y"))
-    assert ">Domain salah<" in client.get("/ui/dns", auth=ADMIN).text
+    # tanpa tujuan: tidak dikirim ke Traefik dan bukan masalah
+    assert "dns-node" not in client.get("/api/nodes/1/config", auth=ADMIN).text
+    page = client.get(f"/ui/routes/{r.id}").text
+    assert "DNS saja" in page and "Hapus route" not in page and 'value="none" checked' in page
+    assert 'id="node-dns"' not in client.get("/ui/dns").text  # tidak ada lagi panel khusus
+    assert "DNS node" in client.get("/ui/nodes/1").text
 
-    sync("")  # dikosongkan: record lama dihapus setelah delay (0 detik)
+    # bisa diedit, kecuali hostname
+    client.post(f"/ui/routes/{r.id}", data={"rule": "Host(`lain.rs.id`)", "enabled": "true", "cf_target": "private"})
+    db.expire_all()
+    assert r.rule == "Host(`vm-lab-1.node.rs.id`)" and not r.dns_internal
+    sync("node.rs.id")
+    assert pi.records == {} and _records(cf) == {("vm-lab-1.node.rs.id", "10.0.0.11", False)}
+    client.post(f"/ui/routes/{r.id}", data={"rule": r.rule, "enabled": "true", "target_url": "http://10.0.0.11:8080",
+                                            "dns_internal": "true", "cf_target": "private"})
+    assert "vm-lab-1.node.rs.id" in client.get("/api/nodes/1/config", auth=ADMIN).text
+
+    # tidak bisa dihapus
+    assert client.delete(f"/api/routes/{r.id}", auth=ADMIN).status_code == 400
+    db.expire_all()
+    assert node_routes() == [r]
+
+    sync("")  # dikosongkan: route dihapus, record lama dihapus setelah delay (0 detik)
+    assert node_routes() == []
     sync("")
     assert pi.records == cf.records == {}

@@ -20,7 +20,9 @@ _FIELDS = (
 
 def _apply(route: Route, data: RouteCreate | RoutePatch) -> None:
     sent = data.model_fields_set
-    if data.hostnames:
+    if route.source == "node":
+        pass  # hostname route DNS node mengikuti nama node dan CP_NODE_DNS_DOMAIN
+    elif data.hostnames:
         route.rule = host_rule(data.hostnames)
     elif data.rule:
         route.rule = data.rule
@@ -78,6 +80,8 @@ def patch_route(db: Session, route: Route, data: RoutePatch, actor: str) -> Rout
 
 def delete_route(db: Session, route: Route, actor: str) -> str:
     node = route.node
+    if route.source == "node":
+        raise HTTPException(400, "route DNS node tidak bisa dihapus. Nonaktifkan saja, atau kosongkan CP_NODE_DNS_DOMAIN")
     if route.source == "label":
         # route dari label akan muncul lagi saat agent lapor, jadi cukup dinonaktifkan
         route.enabled, route.overridden = False, True
