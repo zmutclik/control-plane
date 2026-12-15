@@ -1,11 +1,11 @@
-"""Geometri chart batang harian untuk SVG di template, tanpa library JS."""
+"""Geometri chart batang bertumpuk untuk SVG di template, tanpa library JS."""
 from __future__ import annotations
 
 import math
 
 BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
-W, H = 920, 220            # viewBox
 LEFT, RIGHT, TOP, BOTTOM = 56, 8, 12, 28
+GAP = 2  # celah antar segmen dan antar batang
 
 
 def angka(n: int | float | None) -> str:
@@ -30,41 +30,46 @@ def _nice_max(v: float) -> tuple[float, float]:
     return step * math.ceil(v / step), step
 
 
-def tanggal(d) -> str:
-    return f"{d.day} {BULAN[d.month - 1]} {d.year}"
+def _seg(x: float, w: float, y0: float, y1: float, r: float) -> str:
+    """Persegi dari y1 (atas) sampai y0 (bawah); r > 0 membulatkan ujung atas."""
+    r = min(r, w / 2, y0 - y1)
+    if r <= 0:
+        return f"M{x:.1f},{y0:.1f}V{y1:.1f}H{x + w:.1f}V{y0:.1f}Z"
+    return (f"M{x:.1f},{y0:.1f}V{y1 + r:.1f}Q{x:.1f},{y1:.1f} {x + r:.1f},{y1:.1f}"
+            f"H{x + w - r:.1f}Q{x + w:.1f},{y1:.1f} {x + w:.1f},{y1 + r:.1f}V{y0:.1f}Z")
 
 
-def bars(points: list[dict]) -> dict:
-    """points: [{"day", "count" (None = tidak ada data), "complete"}] dari yang terlama."""
-    counts = [p["count"] for p in points if p["count"] is not None]
-    top, step = _nice_max(max(counts, default=0))
-    plot_w, plot_h = W - LEFT - RIGHT, H - TOP - BOTTOM
-    band = plot_w / max(1, len(points))
-    bw = max(1.0, min(24.0, band - 2))  # celah 2px antar batang
-    r = min(2.0, bw / 2)
-    out = []
-    for i, p in enumerate(points):
+def stacked(days: list, series: dict[str, list[int | None]], names: dict[str, str], w: int = 920, h: int = 220) -> dict:
+    """days: tanggal dari yang terlama; series: {kunci: [jumlah atau None per hari]}, ditumpuk sesuai urutan."""
+    keys = list(series)
+    totals = [sum(series[k][i] or 0 for k in keys) for i in range(len(days))]
+    top, step = _nice_max(max(totals, default=0))
+    plot_w, plot_h = w - LEFT - RIGHT, h - TOP - BOTTOM
+    base = TOP + plot_h
+    band = plot_w / max(1, len(days))
+    bw = max(1.0, min(24.0, band - GAP))
+    bars = []
+    for i, d in enumerate(days):
         x = LEFT + i * band
-        c = p["count"]
-        h = 0 if not c else max(1.0, c / top * plot_h)
-        y = TOP + plot_h - h
         bx = x + (band - bw) / 2
-        # ujung atas membulat, pangkal di sumbu tetap persegi
-        path = (f"M{bx:.1f},{TOP + plot_h:.1f}V{y + r:.1f}Q{bx:.1f},{y:.1f} {bx + r:.1f},{y:.1f}"
-                f"H{bx + bw - r:.1f}Q{bx + bw:.1f},{y:.1f} {bx + bw:.1f},{y + r:.1f}V{TOP + plot_h:.1f}Z") if h else ""
-        label = (f"{tanggal(p['day'])}: " + ("tidak ada data" if c is None else f"{angka(c)} query")
-                 + ("" if p["complete"] or c is None else " (hari ini, masih bertambah)"))
-        out.append({"x": round(x, 1), "w": round(band, 1), "path": path, "label": label,
-                    "partial": not p["complete"], "missing": c is None})
-    yticks = [{"y": round(TOP + plot_h - v / top * plot_h, 1), "label": singkat(v)}
-              for v in (step * k for k in range(int(round(top / step)) + 1))]
-    xticks = [{"x": round(LEFT + i * band + band / 2, 1), "label": f"{p['day'].day} {BULAN[p['day'].month - 1]}"}
-              for i, p in enumerate(points) if p["day"].day == 1]
-    full = [p for p in points if p["count"] is not None and p["complete"]]
-    peak = max(full, key=lambda p: p["count"], default=None)
+        vals = [(k, series[k][i]) for k in keys]
+        filled = [k for k, v in vals if v]
+        y, segs = float(base), []
+        for k, v in vals:
+            if not v:
+                continue
+            y0 = y - (GAP if segs else 0)
+            y1 = min(y0 - 1, y - v / top * plot_h)
+            segs.append({"key": k, "path": _seg(bx, bw, y0, y1, 2 if k == filled[-1] else 0)})
+            y = y1
+        parts = [f"{names[k]} {angka(v)}" for k, v in vals if v is not None]
+        label = f"{d.day} {BULAN[d.month - 1]} {d.year}: " + (", ".join(parts) if parts else "tidak ada data")
+        bars.append({"x": round(x, 1), "w": round(band, 1), "segs": segs, "label": label})
     return {
-        "w": W, "h": H, "left": LEFT, "right": W - RIGHT, "base": TOP + plot_h, "bars": out, "yticks": yticks,
-        "xticks": xticks, "has_data": bool(counts), "total": sum(counts), "days": len(full),
-        "avg": sum(p["count"] for p in full) / len(full) if full else None, "peak": peak,
-        "peak_label": f"{peak['day'].day} {BULAN[peak['day'].month - 1]}" if peak else "",
+        "w": w, "h": h, "left": LEFT, "right": w - RIGHT, "base": base, "bars": bars,
+        "yticks": [{"y": round(base - v / top * plot_h, 1), "label": singkat(v)}
+                   for v in (step * k for k in range(int(round(top / step)) + 1))],
+        "xticks": [{"x": round(LEFT + i * band + band / 2, 1), "label": f"{d.day} {BULAN[d.month - 1]}"}
+                   for i, d in enumerate(days) if d.day == 1],
+        "has_data": any(totals), "series": keys,
     }

@@ -260,7 +260,7 @@ class HostnameOwner(Base):
 
 
 class DnsTrafficDay(Base):
-    """Jumlah query DNS per hari (zona waktu CP_TRAFFIC_UTC_OFFSET). name kosong = semua query penyedia itu."""
+    """Jumlah query DNS per hari (00.00 jam lokal server). name kosong = semua query penyedia itu."""
 
     __tablename__ = "dns_traffic_days"
     __table_args__ = (UniqueConstraint("day", "provider", "name"),)

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
+{% import "_traffic.html" as tr %}
 {% block title %}Dashboard - control-plane{% endblock %}
 {% block body_attr %}data-refresh="15"{% endblock %}
 {% block content %}
@@ -39,6 +40,9 @@
 {% endfor %}</ul>
 {% else %}<div class="empty"><h3>Semua baik</h3></div>{% endif %}
 </section>
+
+{% if traffic and traffic.has_data %}<section class="panel"><div class="panel-head"><h2>Trafik DNS</h2><a class="btn small" href="/ui/traffic">Lihat trafik</a></div>
+<div class="panel-body">{{ tr.chart(traffic) }}</div></section>{% endif %}
 
 <section class="panel"><div class="panel-head"><h2>Perubahan terakhir</h2><a class="btn small" href="/ui/audit">Lihat riwayat</a></div>
 {% if recent %}<ul class="log plain">{% for a in recent %}<li><span class="mute">{{ m.waktu(a.at) }}</span> <span>{{ audit_names.get(a.action, a.action) }}</span> <span class="mute">oleh {{ a.actor }}</span>

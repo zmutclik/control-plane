@@ -88,17 +88,11 @@ Cara backend dihubungi (otomatis, berurutan):
 
 ### Trafik DNS
 
-Menu **DNS** > **Trafik** menampilkan jumlah query 24 jam terakhir untuk tiap hostname yang dikelola, lokal
-dari Pi-hole (`/api/stats/*`, `/api/queries`) dan publik dari GraphQL Analytics Cloudflare
-(`dnsAnalyticsAdaptiveGroups`). Ada juga ringkasan seluruh jaringan Pi-hole dan nama teratas tiap zone Cloudflare.
-Angka 24 jam tidak disimpan; diambil saat halaman dibuka dan diingat 60 detik.
-
-Di halaman yang sama ada chart harian 92 hari terakhir (`CP_TRAFFIC_KEEP_DAYS`), untuk semua query atau satu
-hostname. Server mencatatnya tiap jam ke tabel `dns_traffic_days`; hari yang sudah lewat tidak ditanyakan lagi.
-Saat pertama jalan, catatan diisi mundur sejauh data yang masih ada di penyedia: Pi-hole dari database jangka
-panjangnya (`/api/stats/database/summary` dan `/api/queries?disk=true`, bawaan 91 hari), Cloudflare sejauh masa
-simpan analytics paketnya. Batas hari mengikuti `CP_TRAFFIC_UTC_OFFSET`. Query yang dijawab cache resolver lain
-(browser, router, ISP) tidak terhitung, jadi angkanya adalah batas bawah, bukan jumlah pengunjung.
+Menu **Trafik**: chart query harian 92 hari (`CP_TRAFFIC_KEEP_DAYS`), lokal dari Pi-hole dan publik dari
+Cloudflare, untuk semua atau satu hostname, plus jumlah 24 jam per hostname. Chart kecilnya juga ada di Dashboard.
+Server mencatatnya tiap jam ke tabel `dns_traffic_days`, hari dihitung dari 00.00 jam lokal VM. Saat pertama
+jalan, catatan diisi mundur sejauh data penyedia: Pi-hole bawaannya 91 hari, Cloudflare sesuai paketnya (token
+perlu izin Analytics:Read). Query yang dijawab cache resolver lain tidak terhitung.
 
 ## Sertifikat Let's Encrypt lewat Cloudflare
 
@@ -281,8 +275,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
 | `CP_PIHOLE_DOMAINS` | kosong | Domain (beserta subdomainnya) yang boleh didaftarkan ke Pi-hole lewat label, dipisah koma. Kosong = label tidak mendaftarkan apa pun. Route yang dibuat atau diedit di server tidak dibatasi |
 | `CP_NODE_DNS_DOMAIN` | kosong | DNS node seperti MagicDNS: tiap node yang disetujui mendapat `<nama-node>.<domain>` menuju IP internalnya, di Pi-hole dan Cloudflare. Kosong = mati |
-| `CP_TRAFFIC_UTC_OFFSET` | `7` | Zona waktu batas hari di chart trafik DNS, dalam jam dari UTC (7 = WIB) |
-| `CP_TRAFFIC_KEEP_DAYS` | `92` | Lama catatan trafik DNS harian disimpan |
+| `CP_TRAFFIC_KEEP_DAYS` | `92` | Lama catatan trafik DNS harian disimpan (hari) |
 | `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
 | `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
 | `CP_TRAEFIK_RELEASE_CHECK` | `true` | Cek rilis Traefik di GitHub sekali sehari dan kabarkan bila ada versi baru. Tidak memasang apa pun |

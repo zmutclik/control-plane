@@ -89,14 +89,9 @@ class PiholeProvider:
             self._hosts.remove(entry)
 
     # ---------- statistik (jendela 24 jam milik FTL) ----------
-    def stats(self, top: int = 10) -> dict:
-        """Ringkasan, domain dan klien teratas. Butuh password yang boleh membaca statistik."""
-        return {
-            "summary": self._req("GET", "/api/stats/summary").json(),
-            "domains": self._req("GET", "/api/stats/top_domains", params={"count": top}).json().get("domains", []),
-            "blocked": self._req("GET", "/api/stats/top_domains", params={"count": top, "blocked": "true"}).json().get("domains", []),
-            "clients": self._req("GET", "/api/stats/top_clients", params={"count": top}).json().get("clients", []),
-        }
+    def summary(self) -> dict:
+        """Ringkasan 24 jam terakhir."""
+        return self._req("GET", "/api/stats/summary").json()
 
     def query_count(self, domain: str, since: float, until: float | None = None, disk: bool = False) -> int:
         """Jumlah query untuk satu nama persis. disk=True membaca database jangka panjang (bawaan 91 hari)."""

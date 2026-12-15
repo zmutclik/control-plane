@@ -33,20 +33,15 @@ def _err(e: Exception) -> str:
 
 
 def pihole_traffic(p: PiholeProvider, hosts: list[str], now: float) -> dict:
-    st = p.stats()
-    q = st["summary"].get("queries") or {}
+    summary = p.summary()
+    q = summary.get("queries") or {}
     since = int(now - 86400)
     with ThreadPoolExecutor(max_workers=8) as pool:
         counts = dict(zip(hosts, pool.map(lambda h: p.query_count(h, since), hosts)))
     return {
         "total": int(q.get("total") or 0), "blocked": int(q.get("blocked") or 0),
-        "percent_blocked": float(q.get("percent_blocked") or 0), "cached": int(q.get("cached") or 0),
-        "forwarded": int(q.get("forwarded") or 0), "unique_domains": int(q.get("unique_domains") or 0),
-        "clients": int((st["summary"].get("clients") or {}).get("active") or 0),
-        "top_domains": [(d.get("domain", ""), int(d.get("count") or 0)) for d in st["domains"]],
-        "top_blocked": [(d.get("domain", ""), int(d.get("count") or 0)) for d in st["blocked"]],
-        "top_clients": [(c.get("name") or c.get("ip", ""), c.get("ip", ""), int(c.get("count") or 0)) for c in st["clients"]],
-        "hosts": counts,
+        "percent_blocked": float(q.get("percent_blocked") or 0),
+        "clients": int((summary.get("clients") or {}).get("active") or 0), "hosts": counts,
     }
 
 
@@ -61,14 +56,14 @@ def cloudflare_traffic(p: CloudflareProvider, hosts: list[str], now: float, limi
             by_zone.setdefault(zid, []).append(h)
     zones, counts = [], {}
     for zid, zhosts in sorted(by_zone.items(), key=lambda z: names.get(z[0], "")):
-        z = {"name": names.get(zid, zid), "total": 0, "top": [], "error": ""}
+        z = {"name": names.get(zid, zid), "total": 0, "error": ""}
         try:
             total, top = p.dns_analytics(zid, iso(since), iso(until), limit)
         except Exception as e:  # noqa: BLE001 - satu zone gagal tidak menghentikan yang lain
             log.warning("analytics Cloudflare %s gagal: %s", z["name"], e)
             z["error"] = _err(e)
         else:
-            z["total"], z["top"] = total, top[:10]
+            z["total"] = total
             got = dict(top)
             for h in zhosts:  # di luar daftar teratas berarti 0, kecuali daftarnya terpotong
                 counts[h] = got.get(h, 0 if len(top) < limit else None)
@@ -128,18 +123,15 @@ PIHOLE_LAG = 120       # Pi-hole menulis ke disk tiap menit
 _cf_skip: tuple[date, float] | None = None  # hari ini dan sebelumnya ditolak Cloudflare (di luar retensi), diingat 24 jam
 
 
-def _tz(s: Settings) -> timezone:
-    return timezone(timedelta(hours=s.traffic_utc_offset))
-
-
-def _bounds(d: date, tz: timezone) -> tuple[float, float]:
-    start = datetime(d.year, d.month, d.day, tzinfo=tz).timestamp()
-    return start, start + 86400
+def _bounds(d: date) -> tuple[float, float]:
+    """00.00 sampai 00.00 berikutnya, jam lokal server (VM)."""
+    nxt = d + timedelta(days=1)
+    return datetime(d.year, d.month, d.day).timestamp(), datetime(nxt.year, nxt.month, nxt.day).timestamp()
 
 
 def _days(s: Settings, now: float) -> list[date]:
     """Hari yang disimpan, terbaru dulu."""
-    today = datetime.fromtimestamp(now, _tz(s)).date()
+    today = date.fromtimestamp(now)
     return [today - timedelta(days=i) for i in range(max(1, s.traffic_keep_days))]
 
 
@@ -157,7 +149,7 @@ def _log_pihole(db: Session, p: PiholeProvider, s: Settings, have: dict, names: 
         missing = [n for n in names if not getattr(have.get((d, "pihole", n)), "complete", False)]
         if not missing:
             continue
-        start, end = _bounds(d, _tz(s))
+        start, end = _bounds(d)
         total = p.disk_total(start, end)
         if total == 0 and i > 0:
             break  # jaringan yang dipakai tidak pernah sepi sehari penuh: Pi-hole belum punya data sejauh ini
@@ -186,7 +178,7 @@ def _log_cloudflare(db: Session, p: CloudflareProvider, s: Settings, have: dict,
             break
         if all(getattr(have.get((d, "cloudflare", n)), "complete", False) for n in names):
             continue
-        start, end = _bounds(d, _tz(s))
+        start, end = _bounds(d)
         total, counts, cut = 0, {}, False
         try:
             for zid in zones:
@@ -234,16 +226,12 @@ def log_days(db: Session, s: Settings, pihole: PiholeProvider | None, cloudflare
     return errors
 
 
-def daily(db: Session, s: Settings, name: str = "", now: float | None = None) -> dict[str, list[dict]]:
-    """{penyedia: [{"day", "count" (None = tidak ada data), "complete"}]} dari yang terlama sampai hari ini."""
+def daily(db: Session, s: Settings, name: str = "", now: float | None = None) -> tuple[list[date], dict[str, list]]:
+    """(hari dari yang terlama, {penyedia: [jumlah atau None bila tidak ada catatan]})."""
     days = list(reversed(_days(s, time.time() if now is None else now)))
     rows = db.scalars(select(DnsTrafficDay).where(DnsTrafficDay.name == name, DnsTrafficDay.day >= days[0]))
-    got = {(r.provider, r.day): r for r in rows}
-    out = {}
-    for provider in ("pihole", "cloudflare"):
-        out[provider] = [{"day": d, "count": got[(provider, d)].count if (provider, d) in got else None,
-                          "complete": got[(provider, d)].complete if (provider, d) in got else True} for d in days]
-    return out
+    got = {(r.provider, r.day): r.count for r in rows}
+    return days, {p: [got.get((p, d)) for d in days] for p in ("pihole", "cloudflare")}
 
 
 class TrafficLogger(threading.Thread):

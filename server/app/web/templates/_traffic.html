@@ -1,0 +1,7 @@
+{% macro chart(c, label='Trafik DNS harian') %}<div class="chart">
+{% if c.series|length > 1 %}<p class="legend"><span><i class="sw lokal"></i>Lokal</span><span><i class="sw publik"></i>Publik</span></p>{% endif %}
+<div class="scroll"><svg viewBox="0 0 {{ c.w }} {{ c.h }}" role="img" aria-label="{{ label }}">
+<g class="grid">{% for t in c.yticks %}<line x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text x="{{ c.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}</g>
+{% for t in c.xticks %}<text x="{{ t.x }}" y="{{ c.h - 8 }}" text-anchor="middle">{{ t.label }}</text>{% endfor %}
+{% for b in c.bars %}<g class="band"><title>{{ b.label }}</title><rect class="hit" x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ c.base }}"/>{% for g in b.segs %}<path class="{{ 'lokal' if g.key == 'pihole' else 'publik' }}" d="{{ g.path }}"/>{% endfor %}</g>{% endfor %}
+<line class="axis" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ c.base }}" y2="{{ c.base }}"/></svg></div></div>{% endmacro %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% import "_traffic.html" as tr %}
+{% block title %}Trafik - control-plane{% endblock %}
+{% block content %}
+{% set pi, cf = t.pihole, t.cloudflare %}
+<div class="head"><h1>Trafik</h1>{% if pi or cf %}<a class="btn" href="/ui/traffic?refresh=1{{ '&host=' ~ host|urlencode if host }}">Muat ulang</a>{% endif %}</div>
+
+{% if not c %}<section class="panel"><div class="empty"><h3>Pi-hole dan Cloudflare belum diatur</h3></div></section>
+{% else %}
+{% if pi and pi.error %}<div class="note bad"><div><b>Pi-hole:</b> {{ pi.error }}</div></div>{% endif %}
+{% if cf and cf.error %}<div class="note bad"><div><b>Cloudflare:</b> {{ cf.error }}</div></div>{% endif %}
+{% for z in (cf.zones if cf and not cf.error else []) if z.error %}<div class="note bad"><div><b>Cloudflare {{ z.name }}:</b> {{ z.error }}. Token perlu izin Zone, Analytics, Read.</div></div>{% endfor %}
+
+<section class="panel"><div class="panel-head"><h2>Harian</h2>
+{% if t.hosts %}<form method="get" action="/ui/traffic" class="actions"><label class="vh" for="host">Hostname</label><select id="host" name="host">
+<option value="">Semua</option>{% for h in t.hosts %}<option {{ 'selected' if h == host }}>{{ h }}</option>{% endfor %}</select><button class="btn small">Tampilkan</button></form>{% endif %}</div>
+<div class="panel-body">{% if c.has_data %}{{ tr.chart(c) }}{% else %}<p class="mute">Belum ada catatan.</p>{% endif %}</div></section>
+
+<section class="panel"><div class="panel-head"><h2>Per hostname, 24 jam</h2>
+{% if rows %}<div class="filter" data-filter="#tbl-traffic" data-none="#none-traffic"><input type="search" placeholder="Cari hostname" aria-label="Cari hostname"></div>{% endif %}</div>
+{% if rows %}<div class="scroll"><table class="cards" id="tbl-traffic"><thead><tr><th>Hostname</th><th class="end">Lokal</th><th class="end">Publik</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ m.host_link(r.name, urls.get(r.name)) }}</td>
+<td data-l="Lokal" class="end num">{{ r.local|angka if r.in_local else '-' }}</td>
+<td data-l="Publik" class="end num">{{ r.public|angka if r.in_public else '-' }}</td></tr>
+{% endfor %}</tbody></table></div><div class="empty" id="none-traffic" hidden><h3>Tidak ada yang cocok</h3></div>
+{% else %}<div class="empty"><h3>Belum ada hostname</h3></div>{% endif %}</section>
+{% endif %}
+{% endblock %}

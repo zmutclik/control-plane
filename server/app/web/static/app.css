@@ -172,18 +172,14 @@ a.tile:hover{border-color:var(--line-strong);color:var(--fg)}
 .blk{display:block}.nowrap{white-space:nowrap}.stack.wide{gap:20px}
 .t-warn,td .sub.t-warn{color:var(--warn)}.t-bad,td .sub.t-bad{color:var(--bad)}
 
-/* Trafik DNS */
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px;margin-top:12px}
-.cols h3,.panel-body>div>h3{font-size:14px;margin-bottom:6px}
-table.mini{width:100%;font-size:13px}table.mini th,table.mini td{padding:4px 0;border-bottom:1px solid var(--line)}
-table.mini td code{overflow-wrap:anywhere}
-.chart{margin:0}.chart figcaption{margin-bottom:8px}
-.facts{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:4px;font-size:14px}
+/* Trafik */
+.chart{--lokal:#257de0;--publik:#e2651f}
+@media (prefers-color-scheme:dark){.chart{--lokal:#338ced;--publik:#e76624}}
 .chart svg{display:block;width:100%;min-width:640px;height:auto;font-size:12px}
-.chart .grid line{stroke:var(--line);stroke-width:1}.chart .axis{stroke:var(--line-strong);stroke-width:1}
-.chart text{fill:var(--mute)}
-.chart .band path{fill:var(--acc)}.chart .band.partial path{fill:var(--acc);opacity:.45}
-.chart .hit{fill:transparent}.chart .band:hover .hit{fill:var(--sunken)}.chart .band:hover path{fill:var(--acc-hover);opacity:1}
-.chart details{margin-top:8px}.chart details summary{font-size:13px;color:var(--mute);cursor:pointer;width:max-content}
-.chart details table{max-width:420px}
+.chart .grid line{stroke:var(--line)}.chart .axis{stroke:var(--line-strong)}.chart text{fill:var(--mute)}
+.chart path.lokal{fill:var(--lokal)}.chart path.publik{fill:var(--publik)}
+.chart .hit{fill:transparent}.chart .band:hover .hit{fill:var(--sunken)}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--mute);margin-bottom:6px}
+.legend .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.sw.lokal{background:var(--lokal)}.sw.publik{background:var(--publik)}
 .panel-head form.actions{flex-wrap:nowrap}.panel-head form.actions select{width:auto;max-width:min(320px,60vw)}

@@ -64,8 +64,7 @@ class Settings(BaseSettings):
     # DNS node seperti MagicDNS: <nama-node>.<domain> -> IP internal node, di Pi-hole dan Cloudflare. Kosong = mati
     node_dns_domain: str = ""
 
-    # Trafik DNS harian: batas hari mengikuti zona waktu ini (jam dari UTC, 7 = WIB), disimpan N hari
-    traffic_utc_offset: int = 7
+    # Trafik DNS harian (hari dihitung 00.00 jam lokal server), disimpan N hari
     traffic_keep_days: int = 92
 
     # ---------- Telegram ----------

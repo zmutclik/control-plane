@@ -358,6 +358,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
             "dns_on": bool(s.pihole_url and s.pihole_password) or s.cloudflare_dns_on,
         },
         "dns_last": dns_sync.last_result,
+        "traffic": _traffic_chart(db, h=160),
         "recent": list(db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(8))),
     })
 
@@ -777,24 +778,6 @@ def _node_dns(db: Session) -> dict:
     return {"domain": domain, "invalid": bool(s.node_dns_domain.strip()) and not domain, "hosts": hosts}
 
 
-@router.get("/ui/dns/traffic")
-def dns_traffic_page(request: Request, db: Session = Depends(get_db), refresh: bool = False, host: str = ""):
-    s = get_settings()
-    t = dns_traffic.collect(db, s, refresh=refresh)
-    host = host if host in t["hosts"] else ""
-    if refresh:  # tombol "Muat ulang": ambil baru, lalu kembali ke alamat tanpa ?refresh supaya F5 tidak mengulanginya
-        return _back("/ui/dns/traffic" + (f"?host={quote(host)}" if host else ""))
-    local = (t["pihole"] or {}).get("hosts", {})
-    public = (t["cloudflare"] or {}).get("hosts", {})
-    rows = [{"name": h, "local": local.get(h), "public": public.get(h), "in_local": h in local, "in_public": h in public}
-            for h in t["hosts"]]
-    rows.sort(key=lambda r: (-((r["local"] or 0) + (r["public"] or 0)), r["name"]))
-    series = dns_traffic.daily(db, s, host)
-    return templates.TemplateResponse(request, "dns_traffic.html", {
-        "t": t, "rows": rows, "urls": _host_urls(db), "s": s, "host": host,
-        "charts": {p: chart.bars(points) for p, points in series.items()}})
-
-
 @router.post("/ui/dns/sync")
 def dns_sync_now(db: Session = Depends(get_db)):
     try:
@@ -812,6 +795,34 @@ def dns_move(
     if not dns_sync.move_hostname(db, get_settings(), provider, name, node_id, user):
         raise HTTPException(409, "node itu tidak sedang meminta hostname ini")
     return _back("/ui/dns?ok=dns-moved")
+
+
+TRAFFIC_NAMES = {"pihole": "Lokal", "cloudflare": "Publik"}
+
+
+def _traffic_chart(db: Session, host: str = "", **size) -> dict | None:
+    """Chart harian lokal + publik dari catatan di database; None bila Pi-hole dan Cloudflare belum diatur."""
+    s = get_settings()
+    on = [p for p, ok in (("pihole", s.pihole_url and s.pihole_password), ("cloudflare", s.cloudflare_api_token)) if ok]
+    if not on:
+        return None
+    days, series = dns_traffic.daily(db, s, host)
+    return chart.stacked(days, {p: series[p] for p in on}, TRAFFIC_NAMES, **size)
+
+
+@router.get("/ui/traffic")
+def traffic_page(request: Request, db: Session = Depends(get_db), refresh: bool = False, host: str = ""):
+    t = dns_traffic.collect(db, get_settings(), refresh=refresh)
+    host = host if host in t["hosts"] else ""
+    if refresh:  # kembali ke alamat tanpa ?refresh supaya F5 tidak mengulanginya
+        return _back("/ui/traffic" + (f"?host={quote(host)}" if host else ""))
+    local = (t["pihole"] or {}).get("hosts", {})
+    public = (t["cloudflare"] or {}).get("hosts", {})
+    rows = [{"name": h, "local": local.get(h), "public": public.get(h), "in_local": h in local, "in_public": h in public}
+            for h in t["hosts"]]
+    rows.sort(key=lambda r: (-((r["local"] or 0) + (r["public"] or 0)), r["name"]))
+    return templates.TemplateResponse(request, "traffic.html", {
+        "t": t, "rows": rows, "urls": _host_urls(db), "host": host, "c": _traffic_chart(db, host)})
 
 
 @router.get("/ui/audit")
