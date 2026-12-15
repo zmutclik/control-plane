@@ -15,15 +15,15 @@
 <div><dt>CA bundle</dt><dd>{{ 'Lengkap' if c.chain_complete else 'Belum ada, sebagian HP akan menolak' }}</dd></div>
 <div><dt>Sidik jari SHA-256</dt><dd><code>{{ c.fingerprint }}</code></dd></div></dl></div></section>
 {% if routes %}<section class="panel"><div class="panel-head"><h2>Route yang cocok</h2></div><ul class="log plain">
-{% for x in routes %}<li><a href="/ui/routes/{{ x.route.id }}">{{ x.route.name }}</a> di {{ x.route.node.name }}{% if not x.allowed %}: <span style="color:var(--warn)">belum dikirim ke node ini</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}{% endif %}
+{% for x in routes %}<li><a href="/ui/routes/{{ x.route.id }}">{{ x.route.name }}</a> di {{ x.route.node.name }}{% if not x.allowed %}: <span class="t-warn">belum dikirim ke node ini</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}{% endif %}
 
-<form method="post" enctype="multipart/form-data" class="stack" style="gap:20px">
+<form method="post" enctype="multipart/form-data" class="stack wide">
 {% set files %}<div class="fields">
 {% if not c %}<div class="field"><label for="name">Nama</label><input type="text" id="name" name="name" value="{{ name }}" required pattern="[A-Za-z0-9._\-]+" title="Huruf, angka, titik, strip, atau garis bawah" placeholder="wildcard-rsud-2026" autocomplete="off"></div>{% endif %}
 {{ berkas('cert', 'Sertifikat domain', 'File .crt, .cer, atau .pem.', '.crt,.cer,.pem,.p7b,.txt', true) }}
 {{ berkas('chain', 'CA bundle', 'File .ca-bundle. Tanpa ini sebagian HP menolak sertifikatnya.', '.ca-bundle,.crt,.cer,.pem,.p7b,.txt', false) }}
 {{ berkas('key', 'Private key', 'File .key yang dibuat bersama CSR.', '.key,.pem,.txt', true) }}</div>{% endset %}
-{% if order %}<section class="panel"><div class="panel-head"><div><h2>Diperpanjang otomatis</h2><p>{% if order.status == 'error' %}<span style="color:var(--bad)">Percobaan terakhir gagal: {{ order.last_error }}</span>{% elif order.status == 'issued' %}Lewat Let's Encrypt, berikutnya sekitar {{ order.next_attempt.strftime('%Y-%m-%d') }}.{% else %}Sedang diminta ke Let's Encrypt.{% endif %}</p></div>
+{% if order %}<section class="panel"><div class="panel-head"><div><h2>Diperpanjang otomatis</h2><p>{% if order.status == 'error' %}<span class="t-bad">Percobaan terakhir gagal: {{ order.last_error }}</span>{% elif order.status == 'issued' %}Lewat Let's Encrypt, berikutnya sekitar {{ order.next_attempt.strftime('%Y-%m-%d') }}.{% else %}Sedang diminta ke Let's Encrypt.{% endif %}</p></div>
 <button type="submit" class="btn" formnovalidate formaction="/ui/certificates/orders/{{ order.id }}/retry">Perpanjang sekarang</button></div></section>
 {% elif c %}<details class="panel" {{ 'open' if error }}><summary>Perpanjang atau ganti file</summary><div class="panel-body stack">{{ m.peringatan("Private key") }}{{ files }}</div></details>
 {% else %}<section class="panel"><div class="panel-body">{{ files }}</div></section>{% endif %}

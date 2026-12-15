@@ -15,10 +15,10 @@
 {% set issues = n.routes|map('route_state')|selectattr('level', 'equalto', 'bad')|list|length %}
 <tr>
 <td><a class="name" href="/ui/nodes/{{ n.id }}">{{ n.name }}</a></td>
-<td data-l="Status"><span>{{ m.status_node(n) }}{% if n.status == 'approved' and n.config_hash and n.config_hash != n.config_applied_hash %}<span class="sub" style="color:var(--warn)">Config menunggu agent</span>{% endif %}</span></td>
+<td data-l="Status"><span>{{ m.status_node(n) }}{% if n.status == 'approved' and n.config_hash and n.config_hash != n.config_applied_hash %}<span class="sub t-warn">Config menunggu agent</span>{% endif %}</span></td>
 <td data-l="Alamat IP" class="num"><span>{{ n.effective_internal_ip or '-' }}{% if n.effective_public_ip %}<span class="sub">publik {{ n.effective_public_ip }}</span>{% endif %}</span></td>
 <td data-l="Container"><span class="num">{{ n.containers|selectattr('state','equalto','running')|list|length }} dari {{ n.containers|length }} jalan</span></td>
-<td data-l="Route"><span class="num">{{ n.routes|length }}{% if issues %}<span class="sub" style="color:var(--bad)">{{ issues }} bermasalah</span>{% endif %}</span></td>
+<td data-l="Route"><span class="num">{{ n.routes|length }}{% if issues %}<span class="sub t-bad">{{ issues }} bermasalah</span>{% endif %}</span></td>
 <td data-l="Lapor" class="mute">{{ m.waktu(n.last_seen) }}</td>
 </tr>
 {% endfor %}

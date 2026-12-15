@@ -17,10 +17,10 @@
 {% if certs %}<div class="scroll"><table class="cards"><thead><tr><th>Sertifikat</th><th>Domain</th><th>Berlaku</th><th>Node</th><th>Route</th></tr></thead><tbody>
 {% for x in certs %}{% set c = x.c %}{% set blocked = x.routes|rejectattr('allowed')|list %}<tr>
 <td><a class="name" href="/ui/certificates/{{ c.id }}">{{ c.name }}</a><span class="sub">{{ c.issuer }}{{ ', otomatis' if x.order else ', diunggah' }}</span></td>
-<td data-l="Domain"><span>{% for d in c.domains[:4] %}<code style="display:block;white-space:nowrap">{{ d }}</code>{% endfor %}{% if c.domains|length > 4 %}<span class="sub">dan {{ c.domains|length - 4 }} lainnya</span>{% endif %}</span></td>
-<td data-l="Berlaku"><span>{{ m.status_cert(c) }}<span class="sub num">sampai {{ c.not_after.strftime('%Y-%m-%d') }}</span>{% if x.order and x.order.status == 'error' %}<span class="sub" style="color:var(--bad)">Perpanjangan gagal</span>{% elif not c.chain_complete %}<span class="sub" style="color:var(--warn)">CA bundle belum ada</span>{% endif %}</span></td>
+<td data-l="Domain"><span>{% for d in c.domains[:4] %}<code class="blk nowrap">{{ d }}</code>{% endfor %}{% if c.domains|length > 4 %}<span class="sub">dan {{ c.domains|length - 4 }} lainnya</span>{% endif %}</span></td>
+<td data-l="Berlaku"><span>{{ m.status_cert(c) }}<span class="sub num">sampai {{ c.not_after.strftime('%Y-%m-%d') }}</span>{% if x.order and x.order.status == 'error' %}<span class="sub t-bad">Perpanjangan gagal</span>{% elif not c.chain_complete %}<span class="sub t-warn">CA bundle belum ada</span>{% endif %}</span></td>
 <td data-l="Node">{{ c.node_names|join(', ') or '-' }}</td>
-<td data-l="Route"><span>{{ x.routes|selectattr('allowed')|list|length }}{% if blocked %}<span class="sub" style="color:var(--warn)">{{ blocked|length }} lainnya belum dikirimi</span>{% endif %}</span></td></tr>{% endfor %}
+<td data-l="Route"><span>{{ x.routes|selectattr('allowed')|list|length }}{% if blocked %}<span class="sub t-warn">{{ blocked|length }} lainnya belum dikirimi</span>{% endif %}</span></td></tr>{% endfor %}
 </tbody></table></div>
 {% elif orders %}<div class="empty"><h3>Belum ada sertifikat yang terbit</h3></div>
 {% else %}<div class="empty"><h3>Belum ada sertifikat</h3><p>Minta gratis dari Let's Encrypt, atau unggah milik sendiri.</p>

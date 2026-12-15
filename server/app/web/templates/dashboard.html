@@ -4,7 +4,7 @@
 {% block body_attr %}data-refresh="15"{% endblock %}
 {% block content %}
 {% set x = summary %}
-<div class="head"><div><h1>Dashboard</h1><p>Ringkasan semua menu dan hal yang perlu ditindak.</p></div></div>
+<div class="head"><h1>Dashboard</h1></div>
 
 <section class="tiles" aria-label="Ringkasan">
 <a class="tile" href="/ui/nodes"><span class="lbl">Node</span>
@@ -28,7 +28,7 @@
 </section>
 
 <section class="panel" aria-labelledby="perhatian-h">
-<div class="panel-head"><div><h2 id="perhatian-h">Perlu perhatian</h2><p>Dikumpulkan dari menu Node, DNS, Sertifikat, dan Cadangan.</p></div>
+<div class="panel-head"><h2 id="perhatian-h">Perlu perhatian</h2>
 {% if items %}<span class="st {{ 'bad' if items|selectattr('level', 'eq', 'bad')|list else 'warn' }}">{{ items|length }} hal</span>{% endif %}</div>
 {% if items %}<ul class="todo">
 {% for i in items %}<li class="{{ i.level }}">
@@ -37,7 +37,7 @@
 <div class="what"><b>{{ i.title }}</b> {{ i.text }}{% if i.when is not none %} {{ m.waktu(i.when) }}.{% endif %}</div>
 {% if i.url %}<a class="btn small" href="{{ i.url }}">{{ i.action }}<span class="vh"> {{ i.title }}</span></a>{% endif %}</li>
 {% endfor %}</ul>
-{% else %}<div class="empty"><h3>Semua baik</h3><p>Tidak ada node, route, DNS, atau sertifikat yang bermasalah.</p></div>{% endif %}
+{% else %}<div class="empty"><h3>Semua baik</h3></div>{% endif %}
 </section>
 
 <section class="panel"><div class="panel-head"><h2>Perubahan terakhir</h2><a class="btn small" href="/ui/audit">Lihat riwayat</a></div>

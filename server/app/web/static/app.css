@@ -167,3 +167,7 @@ a.tile:hover{border-color:var(--line-strong);color:var(--fg)}
 .me{display:flex;align-items:center;gap:12px;color:var(--mute);font-size:14px;white-space:nowrap}
 /* Akun operator: sembunyikan aksi khusus admin. Server tetap menolaknya; ini hanya merapikan tampilan */
 .operator form[method=post]:not([data-op]) :is(button,.savebar),.operator a.btn:is([href="/ui/add-node"],[href="/ui/certificates/new"],[href="/ui/certificates/letsencrypt"],[href="/ui/certificates/cloudflare"]){display:none}
+
+/* Utilitas */
+.blk{display:block}.nowrap{white-space:nowrap}.stack.wide{gap:20px}
+.t-warn,td .sub.t-warn{color:var(--warn)}.t-bad,td .sub.t-bad{color:var(--bad)}

@@ -16,7 +16,7 @@
 {% if r.source == 'label' %}<div class="note"><div>{% if r.overridden %}<b>Sudah diedit di server.</b> Label container tidak lagi berpengaruh.{% else %}Route ini dari label container. Setelah disimpan di sini, label diabaikan.{% endif %}</div>
 {% if r.overridden %}<form method="post" action="/ui/routes/{{ r.id }}/reset" data-op data-confirm="Kembalikan ke nilai label?" data-detail="Editan di sini hilang dan route diaktifkan lagi." data-action="Kembalikan"><button class="btn small">Kembalikan ke nilai label</button></form>{% endif %}</div>{% endif %}
 
-<form method="post" action="/ui/routes/{{ r.id }}" data-op class="stack" style="gap:20px">
+<form method="post" action="/ui/routes/{{ r.id }}" data-op class="stack wide">
 <section class="panel"><div class="panel-body"><div class="fields">
 <label class="check"><input type="checkbox" name="enabled" value="true" {{ 'checked' if r.enabled }}><span>Route aktif</span></label>
 <div class="field" data-hosts hidden><label for="hosts">Hostname</label><input type="text" id="hosts" pattern="\s*[A-Za-z0-9._\-]+(\s*,\s*[A-Za-z0-9._\-]+)*\s*" title="Hostname saja, tanpa http:// dan tanpa garis miring" autocomplete="off" spellcheck="false" aria-describedby="hosts-h"><p class="hint" id="hosts-h">Pisahkan dengan koma bila lebih dari satu. <button type="button" class="link" data-userule>Tulis aturan Traefik</button></p></div>
@@ -30,7 +30,7 @@
 {% if r.container_name and r.container_name not in r.node.containers|map(attribute='name') %}<option value="{{ r.container_name }}" selected>{{ r.container_name }} (tidak ditemukan)</option>{% endif %}</select></div>
 <div class="field"><label for="cp">Port container</label><input type="text" id="cp" name="container_port" inputmode="numeric" pattern="[0-9]{1,5}" title="Angka port, misalnya 8080" value="{{ r.container_port or '' }}" placeholder="otomatis"></div></div>
 <div data-kind="url" class="field"><label for="tu">Alamat tujuan</label><input type="text" id="tu" name="target_url" required value="{{ r.target_url }}" pattern="\s*(https?|h2c)://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"></div>
-<label class="check"><input type="checkbox" name="skip_tls_verify" value="true" {{ 'checked' if r.skip_tls_verify }}><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa, jadi pakai hanya di jaringan yang dipercaya.</span></span></label>
+<label class="check"><input type="checkbox" name="skip_tls_verify" value="true" {{ 'checked' if r.skip_tls_verify }}><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
 </div></div></section>
 
 <section class="panel"><div class="panel-head"><h2>DNS</h2></div><div class="panel-body"><div class="fields">
