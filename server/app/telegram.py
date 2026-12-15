@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+from html import escape
 import threading
 import time
 from collections.abc import Callable
@@ -20,13 +21,14 @@ from .backup import BackupError, create_backup
 from .config import Settings
 from .dns import sync as dns_sync
 from .inventory import audit
-from .models import AcmeOrder, Node, utcnow
+from .models import AcmeOrder, Certificate, Node, utcnow
+from .traefik_version import node_problem, release_info, running_version, target, traefik_container
 
 log = logging.getLogger(__name__)
 _LAST_BACKUP = "telegram_last_backup"
 _RETRY = 3600  # detik, jeda setelah cadangan terjadwal gagal
 _ALERTS = "telegram_alerts"  # masalah yang sudah dikabarkan, disimpan supaya tidak terkirim ulang saat server restart
-_ALERT_AFTER = 120  # detik masalah harus bertahan sebelum dikabarkan, supaya restart singkat tidak memicu pesan
+_ALERT_AFTER = 120  # detik masalah atau pulihnya harus bertahan dulu, supaya restart singkat tidak memicu pesan
 COMMANDS = {
     "status": "Ringkasan server, node, DNS, dan sertifikat",
     "node": "Daftar node dan route yang bermasalah",
@@ -73,8 +75,19 @@ def status_text(db: Session) -> str:
     out.append(f"Route bermasalah: {bad}" + (" (lihat /node)" if bad else ""))
     out.append("Sync DNS: " + ("belum jalan" if last is None else f"{len(last.errors)} error" if last.errors else "baik"))
     out.append("Sertifikat: " + ("; ".join(f"{c.name} sisa {days_left(c)} hari" for c in certs) or "baik"))
+    out.append(traefik_text(db, [n for n in active if _online(n)]))
     out.append(f"Cadangan terakhir: {_ago(_last_backup(db))}")
     return "\n".join(out)
+
+
+def traefik_text(db: Session, nodes: list[Node]) -> str:
+    rel = release_info(db)
+    off = [f"{n.name} ({running_version(c) if c.state == 'running' else 'tidak jalan'})"
+           for n in nodes if node_problem(n)[0] and (c := traefik_container(n))]
+    out = f"Traefik: target {target() or 'tidak diketahui'}, " + (f"berbeda: {', '.join(off)}" if off else "semua node sesuai")
+    if newer := [v for v in (rel["patch"], rel["latest"]) if v]:
+        out += f"; rilis baru: {', '.join(newer)}"
+    return out
 
 
 def node_text(db: Session) -> str:
@@ -85,28 +98,66 @@ def node_text(db: Session) -> str:
         state = {"pending": "menunggu persetujuan", "disabled": "dinonaktifkan"}.get(n.status) or \
             ("online" if _online(n) else "OFFLINE")
         running = sum(c.state == "running" for c in n.containers)
+        tr = traefik_container(n)
+        traefik = f", Traefik {running_version(tr) or '?'}" if tr else ""
         out.append(f"{n.name}: {state}\n  {n.effective_internal_ip or 'IP tidak diketahui'}, lapor {_ago(n.last_seen)}\n"
-                   f"  container {running} dari {len(n.containers)} jalan, route {len(n.routes)}"
+                   f"  container {running} dari {len(n.containers)} jalan, route {len(n.routes)}{traefik}"
                    + "".join(f"\n  - {p}" for p in (_problems(n) if n.status == "approved" else [])))
     return "\n\n".join(out) or "Belum ada node."
 
 
-def conditions(db: Session) -> dict[str, tuple[str, str]]:
-    """Semua yang dipantau: kunci -> (nama, masalah). Masalah kosong = baik."""
+def conditions(db: Session) -> list[dict]:
+    """Semua yang dikabarkan: isi Dashboard (web.routes.attention), ditambah rilis Traefik minor/major baru,
+    yang tidak ditaruh di Dashboard supaya tidak mengganjal terus di sana."""
+    from .web.routes import _backup_state, attention
+
+    nodes = list(db.scalars(select(Node).order_by(Node.name)))
+    out = attention(db, nodes, _backup_state(db))
+    if latest := release_info(db)["latest"]:
+        out.append({
+            "level": "warn", "area": "Traefik", "title": f"Traefik {latest} sudah rilis.", "when": None, "ok": "",
+            "text": f"Target sekarang {target()}. Baca catatan migrasinya sebelum pindah versi minor atau major, "
+                    "lalu coba di satu node dulu.",
+            "key": f"traefik-minor:{latest.rsplit('.', 1)[0]}", "subject": f"traefik-target:{target()}"})
+    return out
+
+
+def alive(db: Session) -> set[str]:
+    """Subject yang masih ada. Butir yang subject-nya hilang (node dihapus atau dinonaktifkan, route dihapus, dst.)
+    dilupakan tanpa kabar "sudah beres"."""
     from .web.routes import _online
 
-    out = {}
-    for n in db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)):
-        out[f"node:{n.id}"] = (f"Node {n.name}", "" if _online(n) else f"offline, lapor terakhir {_ago(n.last_seen)}")
-    # Yang dilihat jumlah gagalnya, karena status berganti ke "running" setiap kali dicoba lagi
-    for o in db.scalars(select(AcmeOrder).order_by(AcmeOrder.id)):
-        out[f"cert:{o.id}"] = (f"Sertifikat {', '.join(o.domains)}", f"gagal diminta: {o.last_error[:500]}" if o.failures else "")
-    if (last := dns_sync.last_result) is not None:
-        for provider, label in (("cloudflare", "Cloudflare"), ("pihole", "Pi-hole")):
-            errors = [e for e in last.errors if e.startswith(f"[{provider}]")]
-            more = f"\n(dan {len(errors) - 3} lainnya)" if len(errors) > 3 else ""
-            out[f"dns:{provider}"] = (f"Sync DNS {label}", "gagal:\n" + "\n".join(e[:300] for e in errors[:3]) + more if errors else "")
+    out = {f"traefik-target:{target()}"}
+    for n in db.scalars(select(Node).where(Node.status == "approved")):
+        out.add(f"node:{n.id}")
+        if _online(n):
+            out.add(f"node-online:{n.id}")
+        out.update(f"route:{r.id}" for r in n.routes if r.enabled)
+    out.update(f"certificate:{i}" for i in db.scalars(select(Certificate.id)))
+    out.update(f"order:{i}" for i in db.scalars(select(AcmeOrder.id)))
     return out
+
+
+def alert_line(c: dict) -> str:
+    when = f" {_ago(c['when'])}" if c.get("when") is not None else ""
+    return f"{'🔴' if c['level'] == 'bad' else '⚠️'} [{escape(c['area'])}] <b>{escape(c['title'])}</b> " \
+           f"{escape(c['text'][:1500])}{when}"
+
+
+def ok_line(c: dict) -> str:
+    if c["title"].endswith((".", ":")) or not c["ok"]:
+        return f"✅ [{escape(c['area'])}] Sudah beres: <b>{escape(c['title'].rstrip(':'))}</b>"
+    return f"✅ [{escape(c['area'])}] <b>{escape(c['title'])}</b> {escape(c['ok'])}."
+
+
+def _known(raw: str) -> dict[str, dict]:
+    """Masalah yang sudah dikabarkan: kunci -> level, kabar saat beres, subject.
+
+    Format lama (kunci -> nama) dari versi sebelumnya ditandai legacy: masih dianggap sudah dikabarkan,
+    tetapi bila hilang dilupakan tanpa kabar, karena kuncinya belum tentu sama dengan yang sekarang.
+    """
+    return {k: v if isinstance(v, dict) else {"level": "bad", "ok": "", "subject": "", "legacy": True}
+            for k, v in json.loads(raw).items()}
 
 
 class TelegramBot(threading.Thread):
@@ -121,6 +172,8 @@ class TelegramBot(threading.Thread):
         self._offset = 0
         self._retry_at = 0.0
         self._bad_since: dict[str, float] = {}
+        self._ok_since: dict[str, float] = {}
+        self._backup_failed = False
 
     # ---------- API Telegram ----------
     def _call(self, method: str, **kw):
@@ -133,8 +186,11 @@ class TelegramBot(threading.Thread):
             raise TelegramError(f"{method}: {data.get('description') or r.status_code}")
         return data["result"]
 
-    def send(self, chat: str, text: str) -> None:
-        self._call("sendMessage", json={"chat_id": chat, "text": text[:4000]})
+    def send(self, chat: str, text: str, html: bool = False) -> None:
+        body = {"chat_id": chat, "text": text[:4000]}
+        if html:  # tidak dipotong: teks HTML yang terpotong ditolak Telegram, jadi pemanggil membaginya sendiri
+            body = {"chat_id": chat, "text": text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
+        self._call("sendMessage", json=body)
 
     # ---------- cadangan ----------
     def send_backup(self, chats: list[str], actor: str) -> None:
@@ -166,43 +222,70 @@ class TelegramBot(threading.Thread):
             self.send_backup(self.chats, "telegram:jadwal")
         except (BackupError, TelegramError) as e:
             log.error("cadangan terjadwal gagal: %s", e)
-            for chat in self.chats:
-                self.send(chat, f"Cadangan terjadwal gagal: {e}")
+            # Dicoba lagi tiap jam, tetapi dikabarkan sekali saja. Bila tetap gagal, Dashboard dan bot mengabarkan
+            # "Cadangan otomatis terlambat" sehari setelah jadwal
+            if not self._backup_failed:
+                self._backup_failed = self._broadcast([f"🔴 [Cadangan] Cadangan terjadwal gagal: {escape(str(e))}"])
         else:
-            self._retry_at = 0.0
+            self._retry_at, self._backup_failed = 0.0, False
 
     # ---------- peringatan ----------
     def send_alerts(self) -> None:
-        """Kabarkan masalah baru dan yang sudah pulih, masing-masing sekali."""
+        """Kabarkan masalah baru dan yang sudah beres, masing-masing sekali.
+
+        Supaya tidak menjadi spam: masalah atau pulihnya harus bertahan _ALERT_AFTER detik dulu, semua kabar dalam
+        satu putaran digabung dalam satu pesan, dan peringatan yang naik menjadi masalah dikabarkan sekali lagi.
+        """
         with self.session_factory() as db:
-            known: dict[str, str] = json.loads(app_settings.get(db, _ALERTS, "{}"))
-            now = conditions(db)
-        # Node atau sertifikat yang dihapus bukan "pulih", jadi dilupakan tanpa pesan.
-        # DNS tidak ada di daftar hanya selama sync pertama setelah restart belum selesai.
-        new = {k: v for k, v in known.items() if k in now or k.startswith("dns:")}
-        self._bad_since = {k: t for k, t in self._bad_since.items() if now.get(k, ("", ""))[1]}
-        lines = []
-        for key, (label, problem) in now.items():
-            if problem and key not in known:
-                if time.monotonic() - self._bad_since.setdefault(key, time.monotonic()) >= _ALERT_AFTER:
-                    new[key] = label
-                    lines.append(f"⚠️ {label} {problem}")
-            elif not problem and key in known:
-                del new[key]
-                lines.append(f"✅ {label} sudah normal lagi")
-        if lines and not self._broadcast("\n\n".join(lines)):
+            known = _known(app_settings.get(db, _ALERTS, "{}"))
+            now = {c["key"]: c for c in conditions(db)}
+            live = alive(db)
+        t, new, lines = time.monotonic(), {}, []
+        for key, c in now.items():
+            old = known.get(key)
+            entry = {"level": c["level"], "ok": ok_line(c), "subject": c["subject"]}
+            if old is not None and (c["level"] != "bad" or old["level"] == "bad"):
+                new[key] = entry | {"level": old["level"]}  # sudah dikabarkan
+            elif t - self._bad_since.setdefault(key, t) >= _ALERT_AFTER:
+                new[key] = entry
+                lines.append(alert_line(c))
+            elif old is not None:
+                new[key] = old
+        for key, old in known.items():
+            if key in now or old.get("legacy") or (old["subject"] and old["subject"] not in live):
+                continue  # masih ada, atau subject-nya dihapus: dilupakan tanpa kabar
+            if key.startswith("dns:") and dns_sync.last_result is None:
+                new[key] = old  # sync DNS pertama setelah restart belum selesai
+            elif t - self._ok_since.setdefault(key, t) >= _ALERT_AFTER:
+                lines.append(old["ok"])
+            else:
+                new[key] = old
+        if lines and not self._broadcast(lines):
             return  # belum dicatat, jadi dicoba lagi pada putaran berikutnya
+        # Hitungan waktu hanya untuk yang belum dikabarkan, dan diulang dari awal bila keadaannya berbalik
+        self._bad_since = {k: v for k, v in self._bad_since.items()
+                           if k in now and (k not in new or new[k]["level"] != now[k]["level"])}
+        self._ok_since = {k: v for k, v in self._ok_since.items() if k not in now and k in new}
         if new != known:
             with self.session_factory() as db:
                 app_settings.put(db, _ALERTS, json.dumps(new))
                 db.commit()
 
-    def _broadcast(self, text: str) -> bool:
-        """True bila minimal satu chat menerima, supaya chat yang rusak tidak membuat pesan terkirim ulang terus."""
+    def _broadcast(self, lines: list[str]) -> bool:
+        """Kirim baris-baris HTML, digabung dalam pesan sebatas panjang maksimal Telegram.
+
+        True bila minimal satu chat menerima semuanya, supaya chat yang rusak tidak membuat pesan terkirim ulang terus.
+        """
+        messages = [""]
+        for line in lines:
+            if messages[-1] and len(messages[-1]) + len(line) > 3900:
+                messages.append("")
+            messages[-1] += ("\n\n" if messages[-1] else "") + line
         sent = False
         for chat in self.chats:
             try:
-                self.send(chat, text)
+                for text in messages:
+                    self.send(chat, text, html=True)
                 sent = True
             except TelegramError as e:
                 log.warning("peringatan tidak terkirim ke chat %s: %s", chat, e)

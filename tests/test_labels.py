@@ -26,7 +26,7 @@ def test_traefik_labels():
     assert r.middlewares == ["auth", "global-headers@file"]
     assert r.tls and r.cert_resolver == "letsencrypt"
     assert r.container_port == 8080
-    assert r.dns_public and r.dns_internal
+    assert r.dns_public and not r.dns_internal  # Pi-hole hanya bila diminta lewat label
     assert res.middlewares == {"auth": {"basicAuth": {"users": ["u:hash1", "v:hash2"]}}}
 
 

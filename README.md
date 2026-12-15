@@ -41,6 +41,7 @@ Buka `.env`, lalu isi:
 | `CP_SECRET_KEY` | Kunci pengaman data. Buat dengan perintah yang sama, tetapi nilainya harus berbeda |
 | `CP_PIHOLE_URL`, `CP_PIHOLE_PASSWORD` | Alamat dan password Pi-hole. Kosongkan keduanya bila tidak dipakai |
 | `CP_PIHOLE_DOMAINS` | Domain yang boleh didaftarkan ke Pi-hole lewat label container, misalnya `rs.local`. Kosong = label tidak mendaftarkan apa pun |
+| `CP_NODE_DNS_DOMAIN` | DNS node seperti MagicDNS, misalnya `node.rs.local`: tiap node mendapat `nama-node.node.rs.local` menuju IP internalnya, di Pi-hole dan Cloudflare. Kosong = mati |
 
 Server tidak mau jalan bila isian password, token, atau kunci masih memakai nilai contoh atau kosong. Yang boleh kosong hanya password `operator`.
 
@@ -72,8 +73,9 @@ lagi perintah yang sama.
 
 ![Halaman satu node: alamat tiap aplikasi dan statusnya](docs/ui-node.png)
 
-Alamat yang dibuat di sini otomatis didaftarkan ke Pi-hole bila Pi-hole sudah diatur. Alamat dari label container hanya
-didaftarkan bila domainnya ada di `CP_PIHOLE_DOMAINS`. Bila juga ingin memakai Cloudflare, pilih salah satu:
+DNS tidak dibuat otomatis. Centang **Pi-hole** saat membuat atau mengedit alamat bila ingin didaftarkan ke Pi-hole.
+Alamat dari label container perlu label `control-plane.dns.internal=true`, dan hanya didaftarkan bila domainnya ada di
+`CP_PIHOLE_DOMAINS`. Bila ingin memakai Cloudflare, pilih salah satu:
 
 - **Private**: memakai domain Anda, tetapi hanya bisa dibuka dari jaringan internal atau Tailscale.
 - **Publik**: bisa dibuka dari internet. Isi dulu IP publik di pengaturan node.
@@ -112,8 +114,10 @@ menu **Riwayat** selama 1 tahun.
 
 ## Telegram dan cadangan
 
-Bot Telegram mengabari bila ada VM yang mati, DNS gagal diperbarui, atau sertifikat Let's Encrypt gagal. Bot juga
-mengirim cadangan data secara berkala.
+Bot Telegram mengabarkan semua yang muncul di **Perlu perhatian** pada Dashboard, misalnya VM yang mati, VM baru yang
+menunggu persetujuan, DNS yang gagal diperbarui, sertifikat yang gagal atau hampir habis, dan rilis Traefik baru. Tiap hal
+dikabarkan sekali, lalu sekali lagi saat sudah beres, jadi tidak perlu sering membuka aplikasinya. Bot juga mengirim
+cadangan data secara berkala.
 
 1. Buat bot lewat [@BotFather](https://t.me/BotFather), lalu isi kodenya di `CP_TELEGRAM_BOT_TOKEN`.
 2. Tanyakan ID Anda ke [@userinfobot](https://t.me/userinfobot), lalu isi di `CP_TELEGRAM_CHAT_ID`.

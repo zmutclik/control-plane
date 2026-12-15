@@ -28,15 +28,88 @@ from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, u
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
-from ..validate import is_hostname
+from ..traefik_version import node_problem, release_info, running_version, target, traefik_container
+from ..validate import is_hostname, is_ip
 
 # Operator boleh melihat semua halaman dan mengelola route; endpoint lain meminta require_admin
-router = APIRouter(dependencies=[Depends(require_login)], include_in_schema=False)
+def _request_db(request: Request, db: Session = Depends(get_db)) -> None:
+    """Sesi request ini dipakai juga oleh badge menu; membuka sesi kedua bisa menghabiskan pool."""
+    request.state.db = db
+
+
+router = APIRouter(dependencies=[Depends(require_login), Depends(_request_db)], include_in_schema=False)
 templates = Jinja2Templates(
     directory=str(Path(__file__).parent / "templates"),
-    context_processors=[lambda request: {"ok_message": _OK.get(request.query_params.get("ok", "")),
-                                        "user": getattr(request.state, "user", None)}],
+    context_processors=[lambda request: _base_context(request)],
 )
+
+
+def _base_context(request: Request) -> dict:
+    user = getattr(request.state, "user", None)
+    ctx = {"ok_message": _OK.get(request.query_params.get("ok", "")), "user": user, "badges": {}}
+    if user and (db := getattr(request.state, "db", None)):
+        ctx["badges"] = {"certs": cert_attention(db)}
+    return ctx
+
+
+def cert_issues(db: Session) -> list[dict]:
+    """Sertifikat yang perlu perhatian, satu butir per sertifikat atau permintaan Let's Encrypt.
+
+    kind problem: kedaluwarsa atau hampir (lihat _expiring), CA bundle belum ada, perpanjangan atau permintaan
+    Let's Encrypt gagal. kind unsent: sertifikat yang cocok dengan route HTTPS di node yang belum dikirimi
+    sertifikat apa pun untuk hostname itu.
+    """
+    certs = list(db.scalars(select(Certificate).order_by(Certificate.not_after)))
+    orders = list(db.scalars(select(AcmeOrder).order_by(AcmeOrder.id)))
+    auto = {o.certificate_id: o for o in orders if o.certificate_id}
+    out = []
+
+    def item(kind: str, level: str, title: str, text: str, url: str, action: str, key: str, subject: str) -> None:
+        out.append({"kind": kind, "level": level, "area": "Sertifikat", "title": title, "text": text, "url": url,
+                    "action": action, "when": None, "key": key, "subject": subject, "ok": "sudah beres"})
+
+    # Yang dilihat jumlah gagalnya, karena status berganti ke "running" setiap kali dicoba lagi
+    for o in orders:
+        if o.certificate_id is None and (o.failures or o.status == "error"):
+            item("problem", "bad", ", ".join(o.domains), f"gagal diminta ke Let's Encrypt: {o.last_error[:300]}",
+                 "/ui/certificates", "Lihat", f"cert:{o.id}", f"order:{o.id}")
+    for c in certs:
+        d, order = days_left(c), auto.get(c.id)
+        why, level = [], "warn"
+        if order and (order.failures or order.status == "error"):
+            why.append(f"perpanjangan otomatis gagal: {order.last_error[:300]}")
+            level = "bad"
+        if d < 0:
+            why.append("sudah kedaluwarsa")
+            level = "bad"
+        elif d < (14 if order else 30):
+            why.append(f"habis dalam {d} hari")
+            level = "bad" if d < 7 else level
+        if not c.chain_complete:
+            why.append("CA bundle belum ada, sebagian HP akan menolak")
+        if why:
+            item("problem", level, c.name, "; ".join(why) + ".", f"/ui/certificates/{c.id}",
+                 "Lihat" if order else "Perpanjang", f"certificate:{c.id}", f"certificate:{c.id}")
+    if certs:
+        unsent: dict[int, list[Route]] = {}
+        for r in db.scalars(select(Route).where(Route.enabled, Route.tls).order_by(Route.name)):
+            on_node = [c for c in certs if r.node in c.nodes]
+            for h in hosts_from_rule(r.rule):
+                if not best_certificate(on_node, h) and (c := best_certificate(certs, h)):
+                    if r not in unsent.setdefault(c.id, []):
+                        unsent[c.id].append(r)
+        for c in certs:
+            if rs := unsent.get(c.id):
+                where = ", ".join(f"{r.name} di {r.node.name}" for r in rs[:5]) + (" dan lainnya" if len(rs) > 5 else "")
+                item("unsent", "warn", c.name, f"Cocok untuk route {where}, tetapi belum dikirim ke node itu.",
+                     f"/ui/certificates/{c.id}", "Atur node", f"certificate:{c.id}:unsent", f"certificate:{c.id}")
+    return out
+
+
+def cert_attention(db: Session) -> dict[str, int]:
+    """Hitungan untuk badge menu Sertifikat, dari cert_issues."""
+    issues = cert_issues(db)
+    return {k: sum(1 for x in issues if x["kind"] == k) for k in ("problem", "unsent")}
 
 
 def _online(node: Node) -> bool:
@@ -116,8 +189,22 @@ def days_left(c: Certificate) -> int:
 
 _STATIC = Path(__file__).parent / "static"
 templates.env.filters["route_state"] = route_state
+# Nama perubahan di Riwayat, dipakai juga ringkasan di Dashboard
+AUDIT_NAMES = {
+    "login.failed": "Login gagal", "node.register": "Node mendaftar", "node.reregister": "Node mendaftar ulang",
+    "node.update": "Pengaturan node diubah", "node.delete": "Node dihapus", "config.changed": "Config Traefik berubah",
+    "route.create": "Route dibuat", "route.update": "Route diubah", "route.deleted": "Route dihapus",
+    "route.disabled": "Route dinonaktifkan", "route.reset": "Route dikembalikan ke label",
+    "middleware.put": "Middleware disimpan", "middleware.delete": "Middleware dihapus",
+    "certificate.save": "Sertifikat disimpan", "certificate.request": "Sertifikat diminta",
+    "certificate.failed": "Permintaan sertifikat gagal", "cloudflare.save": "Cloudflare diatur",
+    "cloudflare.delete": "Token Cloudflare dihapus", "certificate.delete": "Sertifikat dihapus",
+    "certificate.revoked": "Sertifikat ditarik dari node", "dns.sync": "Sync DNS", "backup.send": "Cadangan dikirim",
+    "backup.restore": "Cadangan dipulihkan", "dns.move": "Hostname dipindah node",
+    "node.claim.approve": "Agent pengganti disetujui", "node.claim.reject": "Agent pengganti ditolak",
+}
 templates.env.globals.update(
-    online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
+    audit_names=AUDIT_NAMES, online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
     asset_version=int(max(f.stat().st_mtime for f in _STATIC.iterdir())),
 )
 
@@ -143,12 +230,139 @@ def _err(e: ValidationError) -> str:
     return "; ".join(str(x.get("msg")).removeprefix("Value error, ") for x in e.errors())
 
 
+def _backup_state(db: Session) -> dict:
+    """Cadangan otomatis lewat Telegram: aktif atau tidak, kapan terakhir, dan apakah terlambat."""
+    from ..telegram import _last_backup
+
+    s = get_settings()
+    on = bool(s.telegram_bot_token and s.telegram_chat_id)
+    last = _last_backup(db) if on else None
+    every = s.backup_interval_days
+    # Pengiriman yang gagal dicoba lagi tiap jam, jadi beri kelonggaran sehari sebelum dianggap terlambat
+    late = on and every > 0 and last is not None and utcnow() - last > timedelta(days=every + 1)
+    return {"on": on, "last": last, "every": every, "late": late}
+
+
+def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
+    """Semua yang perlu ditindak, dari setiap menu. Urut: bermasalah dulu, lalu peringatan.
+
+    Bot Telegram mengabarkan daftar yang sama. key: tetap selama masalahnya sama, supaya dikabarkan sekali.
+    subject: bila sudah tidak ada (lihat telegram.alive), butirnya hilang tanpa kabar "sudah beres".
+    ok: kabar saat butirnya hilang.
+    """
+    s = get_settings()
+    out: list[dict] = []
+
+    def item(level: str, area: str, title: str, text: str, url: str, action: str, when=None, *, key: str,
+             subject: str = "", ok: str = "sudah beres") -> None:
+        out.append({"level": level, "area": area, "title": title, "text": text, "url": url, "action": action,
+                    "when": when, "key": key, "subject": subject, "ok": ok})
+
+    # Node
+    for n in nodes:
+        link = f"/ui/nodes/{n.id}"
+        if n.status == "pending":
+            item("warn", "Node", n.name, f"({n.effective_internal_ip or 'IP tidak diketahui'}) ingin bergabung.",
+                 link, "Tinjau", key=f"node:{n.id}:pending", subject=f"node:{n.id}", ok="sudah disetujui")
+        if n.claim:
+            item("warn", "Node", n.name, "Agent lain mendaftar dengan nama ini.", link, "Tinjau",
+                 key=f"node:{n.id}:claim", subject=f"node:{n.id}", ok="sudah ditinjau")
+        if n.status == "approved" and not _online(n):
+            item("bad", "Node", n.name, "Agent tidak melapor, terakhir", link, "Lihat", when=n.last_seen,
+                 key=f"node:{n.id}", subject=f"node:{n.id}", ok="online lagi")
+    # Route di node aktif
+    for n in nodes:
+        if n.status != "approved":
+            continue
+        for r in n.routes:
+            st = route_state(r)
+            if st["level"] == "bad":
+                item("bad", "Route", r.name, f"di {n.name}: {st['label']}. {st['help']}", f"/ui/routes/{r.id}",
+                     "Perbaiki", key=f"route:{r.id}", subject=f"route:{r.id}", ok="jalan lagi")
+            elif r.enabled and r.dns_internal and not is_ip(n.effective_internal_ip):
+                item("warn", "Route", r.name, f"di {n.name}: record Pi-hole tidak dibuat karena IP internal node belum diketahui.",
+                     f"/ui/nodes/{n.id}#setelan", "Isi IP", key=f"route:{r.id}:ip", subject=f"route:{r.id}")
+            elif r.enabled and r.cf_target != "none" and s.cloudflare_dns_on and not is_ip(r.cf_ip):
+                kind = "publik" if r.cf_target == "public" else "internal"
+                item("warn", "Route", r.name, f"di {n.name}: record Cloudflare tidak dibuat karena IP {kind} node belum diisi.",
+                     f"/ui/nodes/{n.id}#setelan", "Isi IP", key=f"route:{r.id}:ip", subject=f"route:{r.id}")
+    # Traefik. Versi minor baru hanya dikabarkan lewat Telegram dan halaman node, supaya tidak mengganjal terus di sini
+    for n in nodes:
+        if n.status == "approved" and _online(n) and (p := node_problem(n))[0]:
+            # Laporan node offline sudah usang, jadi butir ini hilang tanpa kabar saat node offline
+            item(p[0], "Traefik", n.name, f"Traefik {p[1]}", f"/ui/nodes/{n.id}", "Lihat", key=f"traefik:{n.id}",
+                 subject=f"node-online:{n.id}", ok="Traefik-nya sudah sesuai")
+    # Kuncinya memuat versi, jadi setiap rilis dikabarkan sekali. Setelah target dinaikkan, hilang tanpa kabar
+    if patch := release_info(db)["patch"]:
+        item("warn", "Traefik", f"Traefik {patch} sudah rilis.",
+             f"Target sekarang {target()}. Biasanya berisi perbaikan keamanan. Naikkan tag image di "
+             "deploy/node/docker-compose.yml, lalu jalankan ulang installer di satu node dulu.", "", "",
+             key=f"traefik-patch:{patch}", subject=f"traefik-target:{target()}")
+    # Sertifikat
+    out += cert_issues(db)
+    # DNS
+    pihole_on = bool(s.pihole_url and s.pihole_password)
+    active = {"pihole": pihole_on, "cloudflare": s.cloudflare_dns_on}
+    last = dns_sync.last_result
+    for provider, label in (("cloudflare", "Cloudflare"), ("pihole", "Pi-hole")):
+        errors = [e for e in (last.errors if last else []) if e.startswith(f"[{provider}]")]
+        if errors:
+            more = f" (dan {len(errors) - 1} error lainnya)" if len(errors) > 1 else ""
+            item("bad", "DNS", f"Sync DNS {label} gagal:", errors[0][:300] + more, "/ui/dns", "Lihat DNS",
+                 key=f"dns:{provider}", ok="berhasil lagi")
+    if s.dns_dry_run and (pihole_on or s.cloudflare_dns_on):
+        item("warn", "DNS", "Mode simulasi aktif.", "Record belum benar-benar dibuat sampai CP_DNS_DRY_RUN=false di server.",
+             "/ui/dns", "Lihat DNS", key="dns-dry-run")
+    conflicts = [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]]
+    if conflicts:
+        names = sorted({c.name for c in conflicts})
+        item("warn", "DNS", f"{len(names)} hostname diminta lebih dari satu node",
+             ", ".join(names[:5]) + (", dan lainnya" if len(names) > 5 else "") + ". Tentukan node pemiliknya.",
+             "/ui/dns", "Tinjau", key="dns-conflict")
+    if pihole_on and (blocked := dns_sync.blocked_hostnames(db, s)):
+        item("warn", "DNS", f"{len(blocked)} hostname dari label tidak didaftarkan ke Pi-hole",
+             "karena domainnya tidak ada di CP_PIHOLE_DOMAINS: " + ", ".join(blocked[:5])
+             + (", dan lainnya" if len(blocked) > 5 else "") + ".", "/ui/dns", "Lihat DNS", key="dns-blocked")
+    if s.node_dns_domain.strip() and not s.node_dns_zone:
+        item("warn", "DNS", "DNS node mati.", "CP_NODE_DNS_DOMAIN di server bukan domain yang benar.", "/ui/dns#node-dns",
+             "Lihat DNS", key="dns-node-domain")
+    # Cadangan
+    if backup["late"]:
+        item("warn", "Cadangan", "Cadangan otomatis terlambat.",
+             f"Seharusnya dikirim tiap {backup['every']} hari lewat Telegram. Periksa log server. Terakhir",
+             "", "", when=backup["last"], key="backup-late", ok="sudah terkirim lagi")
+    return sorted(out, key=lambda x: x["level"] != "bad")
+
+
 @router.get("/")
 def dashboard(request: Request, db: Session = Depends(get_db)):
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
+    approved = [n for n in nodes if n.status == "approved"]
+    routes = [r for n in approved for r in n.routes if r.enabled]
+    certs = list(db.scalars(select(Certificate).order_by(Certificate.not_after)))
+    s = get_settings()
+    backup = _backup_state(db)
     return templates.TemplateResponse(request, "dashboard.html", {
-        "expiring": _expiring(db), "nodes": nodes, "dns_last": dns_sync.last_result, "s": get_settings(),
+        "items": attention(db, nodes, backup), "s": s, "backup": backup,
+        "summary": {
+            "nodes": len(approved), "online": sum(1 for n in approved if _online(n)),
+            "waiting": sum(1 for n in nodes if n.status == "pending" or n.claim),
+            "disabled": sum(1 for n in nodes if n.status == "disabled"),
+            "routes": len(routes), "routes_bad": sum(1 for r in routes if route_state(r)["level"] == "bad"),
+            "routes_waiting": sum(1 for r in routes if route_state(r)["level"] == "warn"),
+            "certs": len(certs), "cert_next": next((c for c in certs if days_left(c) >= 0), None),
+            "dns_records": db.scalar(select(func.count()).select_from(DnsRecord)),
+            "dns_on": bool(s.pihole_url and s.pihole_password) or s.cloudflare_dns_on,
+        },
+        "dns_last": dns_sync.last_result,
+        "recent": list(db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(8))),
     })
+
+
+@router.get("/ui/nodes")
+def nodes_page(request: Request, db: Session = Depends(get_db)):
+    nodes = list(db.scalars(select(Node).order_by(Node.name)))
+    return templates.TemplateResponse(request, "nodes.html", {"nodes": nodes})
 
 
 @router.get("/ui/add-node")
@@ -165,8 +379,11 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
         raise HTTPException(404)
     import yaml
     cfg = yaml.safe_dump(redact_config(node_config(db, node)), sort_keys=False, allow_unicode=True)
+    tr = traefik_container(node)
+    traefik = {"version": running_version(tr) if tr else "", "target": target(), "release": release_info(db),
+               "problem": node_problem(node) if node.status == "approved" and _online(node) else ("", "")}
     return templates.TemplateResponse(request, "node.html", {
-        "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on})
+        "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on, "traefik": traefik})
 
 
 @router.post("/ui/nodes/{node_id}")
@@ -210,20 +427,21 @@ def node_delete(node_id: int, db: Session = Depends(get_db), user: str = Depends
         db.delete(node)
         db.commit()
         dns_sync.request_dns_sync()
-    return _back("/?ok=node-deleted")
+    return _back("/ui/nodes?ok=node-deleted")
 
 
 @router.post("/ui/nodes/{node_id}/expose")
 def expose_container(
     node_id: int, container_name: str = Form(...), hostnames: str = Form(...), port: str = Form(""),
-    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
+    dns_internal: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     """Buat route manual untuk container yang tidak punya label."""
     name = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in container_name)
     try:
         data = RouteCreate(
             node_id=node_id, name=name, container_name=container_name, hostnames=_csv(hostnames),
-            container_port=int(port) if port.strip().isdigit() else None, **_cf_fields(cf_target),
+            container_port=int(port) if port.strip().isdigit() else None, dns_internal=dns_internal,
+            **_cf_fields(cf_target),
         )
         create_route(db, data, user)
     except ValidationError as e:
@@ -236,13 +454,13 @@ def expose_container(
 @router.post("/ui/nodes/{node_id}/routes")
 def add_manual_route(
     node_id: int, name: str = Form(...), hostnames: str = Form(...), target_url: str = Form(...),
-    skip_tls_verify: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
+    skip_tls_verify: bool = Form(False), dns_internal: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     """Route ke layanan non-docker (mis. SIMRS di VM lain): target_url langsung."""
     try:
         create_route(db, RouteCreate(node_id=node_id, name=name.strip(), hostnames=_csv(hostnames),
                                      target_url=target_url.strip(), skip_tls_verify=skip_tls_verify,
-                                     **_cf_fields(cf_target)), user)
+                                     dns_internal=dns_internal, **_cf_fields(cf_target)), user)
     except ValidationError as e:
         return _back(f"/ui/nodes/{node_id}?error=" + quote(str(_err(e))))
     except HTTPException as e:
@@ -538,7 +756,16 @@ def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = Fal
         "cf_state": _cf_state(),
         "cf_routes": _cf_routes(db),
         "last": last, "s": get_settings(),
+        "node_dns": _node_dns(db),
     })
+
+
+def _node_dns(db: Session) -> dict:
+    s = get_settings()
+    domain = s.node_dns_zone
+    nodes = list(db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name))) if domain else []
+    return {"domain": domain, "invalid": bool(s.node_dns_domain.strip()) and not domain,
+            "hosts": [{"node": n, "host": dns_sync.node_hostname(n, domain), "ip": n.effective_internal_ip} for n in nodes]}
 
 
 @router.post("/ui/dns/sync")

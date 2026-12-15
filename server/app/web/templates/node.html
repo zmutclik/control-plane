@@ -3,7 +3,7 @@
 {% block title %}{{ node.name }} - control-plane{% endblock %}
 {% block content %}
 <div class="head"><div>
-<p class="crumb"><a href="/">Node</a> / {{ node.name }}</p>
+<p class="crumb"><a href="/ui/nodes">Node</a> / {{ node.name }}</p>
 <div class="title"><h1>{{ node.name }}</h1>{{ m.status_node(node) }}</div>
 <p>{{ node.effective_internal_ip or 'IP tidak diketahui' }}, terakhir lapor {{ m.waktu(node.last_seen) }}</p></div>
 </div>
@@ -20,6 +20,9 @@
 <div class="note bad"><div><b>Node ini dinonaktifkan.</b> Traefik di VM masih memakai config terakhir. Aktifkan lagi di tab Pengaturan.</div></div>
 {% elif not online(node) %}
 <div class="note bad"><div><b>Agent tidak melapor.</b> Periksa di VM dengan <code>docker logs cp-agent</code>.</div></div>
+{% endif %}
+{% if traefik.problem[0] %}
+<div class="note {{ traefik.problem[0] }}"><div><b>Traefik</b> {{ traefik.problem[1] }}</div></div>
 {% endif %}
 
 <div class="tabs" role="tablist" aria-label="Bagian node" hidden>
@@ -60,8 +63,8 @@
 <tr data-tags="{{ 'running' if c.state == 'running' else 'stopped' }}{{ '' if rs else ' noroute' }}">
 <td><span class="name">{{ c.name }}</span><span class="sub">{{ c.image }}</span></td>
 <td data-l="Status"><span class="st {{ 'ok' if c.state == 'running' else 'bad' if c.state in ['dead', 'restarting'] else '' }}">{{ {'running': 'Jalan', 'exited': 'Berhenti', 'created': 'Belum dijalankan', 'paused': 'Dijeda', 'restarting': 'Restart berulang', 'dead': 'Mati'}.get(c.state, c.state) }}</span></td>
-<td data-l="Port" class="num"><span>{% for p in c.ports %}<span style="display:block">{{ p.private }}{{ '/udp' if p.protocol == 'udp' }}{% if p.public %} <span class="mute">(host {{ p.public }})</span>{% endif %}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
-<td data-l="Network"><span>{% for k, v in c.networks.items() %}<span style="display:block">{{ k }} <span class="mute num">{{ v }}</span></span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
+<td data-l="Port" class="num"><span>{% for p in c.ports %}<span class="blk">{{ p.private }}{{ '/udp' if p.protocol == 'udp' }}{% if p.public %} <span class="mute">(host {{ p.public }})</span>{% endif %}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
+<td data-l="Network"><span>{% for k, v in c.networks.items() %}<span class="blk">{{ k }} <span class="mute num">{{ v }}</span></span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
 <td class="end">{% for r in rs %}<a href="/ui/routes/{{ r.id }}">{{ hosts_from_rule(r.rule)|first or r.name }}</a><br>{% else %}
 <button type="button" class="btn small" data-open="d-expose" data-container="{{ c.name }}" data-ports="{{ c.ports|selectattr('protocol','equalto','tcp')|map(attribute='private')|unique|join(',') }}" aria-label="Buat route untuk {{ c.name }}">Buat route</button>{% endfor %}</td>
 </tr>
@@ -89,7 +92,7 @@
 <div class="actions"><button class="btn primary">Simpan</button><button class="btn danger" form="hapus">Hapus node</button></div>
 </form></div></section>
 <details class="panel"><summary>Informasi VM</summary><div class="panel-body"><dl class="facts">
-<div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
+<div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Versi Traefik</dt><dd>{{ traefik.version or '-' }}{% if traefik.target %} <span class="mute">(target {{ traefik.target }}{% for v in [traefik.release.patch, traefik.release.latest] if v %}, rilis baru {{ v }}{% endfor %})</span>{% endif %}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
 {% for k, t in [('hostname','Hostname'),('os','Sistem operasi'),('kernel','Kernel'),('arch','Arsitektur'),('cpus','CPU'),('mem_gb','RAM (GB)'),('docker','Docker'),('http_port','Port HTTP'),('https_port','Port HTTPS')] if node.host_info.get(k) %}<div><dt>{{ t }}</dt><dd>{{ node.host_info[k] }}</dd></div>{% endfor %}
 </dl></div></details>
 <form id="hapus" method="post" action="/ui/nodes/{{ node.id }}/delete" data-confirm="Hapus node {{ node.name }}?" data-detail="{{ node.routes|length }} route ikut terhapus. Hentikan agent di VM dulu, karena agent yang masih jalan akan mendaftar lagi." data-action="Hapus node"></form>
@@ -102,6 +105,7 @@
 <div class="fields">
 <div class="field"><label for="e-host">Hostname</label><input type="text" id="e-host" name="hostnames" required autofocus autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="app.rs.local" aria-describedby="e-host-h"><p class="hint" id="e-host-h">Pisahkan dengan koma bila lebih dari satu.</p></div>
 <div class="field"><label for="e-port">Port di dalam container</label><input type="text" id="e-port" name="port" inputmode="numeric" pattern="[0-9]{1,5}" required title="Angka port, misalnya 8080" aria-describedby="e-port-h"><p class="hint" id="e-port-h" data-porthint></p></div>
+<label class="check"><input type="checkbox" name="dns_internal" value="true"><span>Daftarkan ke Pi-hole (jaringan internal){% if not node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
 
@@ -111,7 +115,8 @@
 <div class="field"><label for="u-name">Nama route</label><input type="text" id="u-name" name="name" required autofocus autocomplete="off" pattern="[A-Za-z0-9_\-]+" title="Huruf, angka, strip, atau garis bawah" placeholder="lis"></div>
 <div class="field"><label for="u-host">Hostname</label><input type="text" id="u-host" name="hostnames" required autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="lis.rs.local"><p class="hint">Pisahkan dengan koma bila lebih dari satu.</p></div>
 <div class="field"><label for="u-url">Alamat tujuan</label><input type="text" id="u-url" name="target_url" required autocomplete="off" pattern="\s*https?://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"><p class="hint">Harus bisa dijangkau dari VM {{ node.name }}.</p></div>
-<label class="check"><input type="checkbox" name="skip_tls_verify" value="true" checked><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa, jadi pakai hanya di jaringan yang dipercaya.</span></span></label>
+<label class="check"><input type="checkbox" name="skip_tls_verify" value="true" checked><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
+<label class="check"><input type="checkbox" name="dns_internal" value="true"><span>Daftarkan ke Pi-hole (jaringan internal){% if not node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
 {% endblock %}

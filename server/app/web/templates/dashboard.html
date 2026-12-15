@@ -1,49 +1,47 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
-{% block title %}Node - control-plane{% endblock %}
+{% block title %}Dashboard - control-plane{% endblock %}
 {% block body_attr %}data-refresh="15"{% endblock %}
 {% block content %}
-<div class="head"><h1>Node</h1>{% if nodes %}<a class="btn" href="/ui/add-node">Tambah node</a>{% endif %}</div>
+{% set x = summary %}
+<div class="head"><h1>Dashboard</h1></div>
 
-{% for n in nodes if n.status == 'pending' %}
-<div class="note warn"><div><b>{{ n.name }}</b> ({{ n.effective_internal_ip or 'IP tidak diketahui' }}) ingin bergabung.</div>
-<a class="btn small" href="/ui/nodes/{{ n.id }}">Tinjau</a></div>
-{% endfor %}
+<section class="tiles" aria-label="Ringkasan">
+<a class="tile" href="/ui/nodes"><span class="lbl">Node</span>
+{% if x.nodes %}<span class="val num">{{ x.online }}<small> dari {{ x.nodes }} online</small></span>{% else %}<span class="val">Belum ada</span>{% endif %}
+<span class="st {{ 'bad' if x.online < x.nodes else 'warn' if x.waiting else 'ok' if x.nodes }}">{{ '%d offline'|format(x.nodes - x.online) if x.online < x.nodes else '%d menunggu persetujuan'|format(x.waiting) if x.waiting else 'Semua online' if x.nodes else 'Tambah node' }}</span></a>
 
-{% for n in nodes if n.claim %}
-<div class="note warn"><div>Agent lain mendaftar dengan nama <b>{{ n.name }}</b>.</div>
-<a class="btn small" href="/ui/nodes/{{ n.id }}">Tinjau</a></div>
-{% endfor %}
+<a class="tile" href="/ui/nodes"><span class="lbl">Route aktif</span><span class="val num">{{ x.routes }}</span>
+<span class="st {{ 'bad' if x.routes_bad else 'warn' if x.routes_waiting else 'ok' if x.routes }}">{{ '%d bermasalah'|format(x.routes_bad) if x.routes_bad else '%d menunggu agent'|format(x.routes_waiting) if x.routes_waiting else 'Semua diterapkan' if x.routes else 'Belum ada' }}</span></a>
 
-{% if dns_last and dns_last.errors %}
-<div class="note bad"><div><b>Sync DNS gagal</b> dengan {{ dns_last.errors|length }} error.</div><a class="btn small" href="/ui/dns">Lihat DNS</a></div>
-{% elif s.dns_dry_run %}
-<div class="note warn"><div><b>DNS dalam mode simulasi.</b> Record belum benar-benar dibuat.</div><a class="btn small" href="/ui/dns">Lihat DNS</a></div>
-{% endif %}
+{% set b = badges.certs or {} %}
+<a class="tile" href="/ui/certificates"><span class="lbl">Sertifikat</span><span class="val num">{{ x.certs }}</span>
+<span class="st {{ 'bad' if b.problem else 'warn' if b.unsent else 'ok' if x.certs }}">{{ '%d bermasalah'|format(b.problem) if b.problem else '%d belum dikirim ke node'|format(b.unsent) if b.unsent else ('Berikutnya habis %s'|format(x.cert_next.not_after.strftime('%Y-%m-%d')) if x.cert_next else 'Semua berlaku') if x.certs else 'Belum ada' }}</span></a>
 
-{% for c in expiring %}
-<div class="note {{ 'bad' if days_left(c) < 0 else 'warn' }}"><div>Sertifikat <b>{{ c.name }}</b> ({{ c.domains|join(', ') }}) {{ 'sudah kedaluwarsa' if days_left(c) < 0 else 'habis dalam %d hari'|format(days_left(c)) }}.</div>
-<a class="btn small" href="/ui/certificates/{{ c.id }}">Perpanjang</a></div>
-{% endfor %}
+<a class="tile" href="/ui/dns"><span class="lbl">Record DNS</span><span class="val num">{{ x.dns_records }}</span>
+<span class="st {{ '' if not x.dns_on else 'bad' if dns_last and dns_last.errors else 'warn' if s.dns_dry_run else 'ok' if dns_last }}">{%- if not x.dns_on %}Pi-hole dan Cloudflare belum diatur{% elif dns_last and dns_last.errors %}Sync terakhir gagal{% elif s.dns_dry_run %}Mode simulasi{% elif dns_last %}Sync terakhir baik{% else %}Belum sync{% endif %}</span></a>
 
-<section class="panel">
-{% if not nodes %}
-<div class="empty"><h3>Belum ada node</h3><p>Pasang agent di sebuah VM, lalu VM itu muncul di sini.</p><a class="btn primary" href="/ui/add-node">Tambah node</a></div>
-{% else %}
-<div class="scroll"><table class="cards tight">
-<thead><tr><th>Node</th><th>Status</th><th>Alamat IP</th><th>Container</th><th>Route</th><th>Terakhir lapor</th></tr></thead><tbody>
-{% for n in nodes %}
-{% set issues = n.routes|map('route_state')|selectattr('level', 'equalto', 'bad')|list|length %}
-<tr>
-<td><a class="name" href="/ui/nodes/{{ n.id }}">{{ n.name }}</a></td>
-<td data-l="Status"><span>{{ m.status_node(n) }}{% if n.status == 'approved' and n.config_hash and n.config_hash != n.config_applied_hash %}<span class="sub" style="color:var(--warn)">Config menunggu agent</span>{% endif %}</span></td>
-<td data-l="Alamat IP" class="num"><span>{{ n.effective_internal_ip or '-' }}{% if n.effective_public_ip %}<span class="sub">publik {{ n.effective_public_ip }}</span>{% endif %}</span></td>
-<td data-l="Container"><span class="num">{{ n.containers|selectattr('state','equalto','running')|list|length }} dari {{ n.containers|length }} jalan</span></td>
-<td data-l="Route"><span class="num">{{ n.routes|length }}{% if issues %}<span class="sub" style="color:var(--bad)">{{ issues }} bermasalah</span>{% endif %}</span></td>
-<td data-l="Lapor" class="mute">{{ m.waktu(n.last_seen) }}</td>
-</tr>
-{% endfor %}
-</tbody></table></div>{% endif %}
+<div class="tile"><span class="lbl">Cadangan</span>
+{% if backup.on %}<span class="val">{{ m.waktu(backup.last) }}</span>
+<span class="st {{ 'warn' if backup.late else 'ok' if backup.last }}">{{ 'Terlambat' if backup.late else 'Tiap %d hari lewat Telegram'|format(backup.every) if backup.every else 'Hanya saat diminta (/backup)' }}</span>
+{% else %}<span class="val">Mati</span><span class="st" title="Isi CP_TELEGRAM_BOT_TOKEN dan CP_TELEGRAM_CHAT_ID di server">Bot Telegram belum diatur</span>{% endif %}</div>
 </section>
 
+<section class="panel" aria-labelledby="perhatian-h">
+<div class="panel-head"><h2 id="perhatian-h">Perlu perhatian</h2>
+{% if items %}<span class="st {{ 'bad' if items|selectattr('level', 'eq', 'bad')|list else 'warn' }}">{{ items|length }} hal</span>{% endif %}</div>
+{% if items %}<ul class="todo">
+{% for i in items %}<li class="{{ i.level }}">
+<span class="st {{ i.level }}"><span class="vh">{{ 'Bermasalah' if i.level == 'bad' else 'Peringatan' }}: </span></span>
+<span class="tag">{{ i.area }}</span>
+<div class="what"><b>{{ i.title }}</b> {{ i.text }}{% if i.when is not none %} {{ m.waktu(i.when) }}.{% endif %}</div>
+{% if i.url %}<a class="btn small" href="{{ i.url }}">{{ i.action }}<span class="vh"> {{ i.title }}</span></a>{% endif %}</li>
+{% endfor %}</ul>
+{% else %}<div class="empty"><h3>Semua baik</h3></div>{% endif %}
+</section>
+
+<section class="panel"><div class="panel-head"><h2>Perubahan terakhir</h2><a class="btn small" href="/ui/audit">Lihat riwayat</a></div>
+{% if recent %}<ul class="log plain">{% for a in recent %}<li><span class="mute">{{ m.waktu(a.at) }}</span> <span>{{ audit_names.get(a.action, a.action) }}</span> <span class="mute">oleh {{ a.actor }}</span>
+{%- set d = a.detail.split('\n')[0] %}{% if d %} <code>{{ d[:120] }}{{ '...' if d|length > 120 or '\n' in a.detail }}</code>{% endif %}</li>{% endfor %}</ul>
+{% else %}<div class="empty"><h3>Belum ada perubahan</h3></div>{% endif %}</section>
 {% endblock %}

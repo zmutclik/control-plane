@@ -31,12 +31,16 @@ Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ad
    ditandai *diedit di server* dan tidak ditimpa label lagi (bisa di-reset ke nilai label).
    Agent menerima perubahan lewat long-poll dalam ±1 detik, lalu menulis file dynamic config
    Traefik secara atomik.
-5. **Server langsung sync DNS.** Setiap hostname route dibuatkan record:
-   - **Pi-hole** (`dns_internal`, default aktif): menuju IP internal VM
+5. **Server langsung sync DNS.** Hostname route dibuatkan record sesuai pilihan per route:
+   - **Pi-hole** (`dns_internal`, default tidak dibuat): menuju IP internal VM
    - **Cloudflare**, dipilih per route (default tidak dibuat):
      - **Private** (`dns_private`): menuju IP internal VM, tanpa proxy. Traefik hanya menerima pengunjung dari
        `CP_PRIVATE_RANGES` (LAN + Tailscale), kecuali `private_restrict` dimatikan
      - **Publik** (`dns_public`): menuju IP publik VM, bisa *proxied*
+   - **DNS node** (seperti MagicDNS Tailscale, aktif bila `CP_NODE_DNS_DOMAIN` diisi): setiap node yang
+     disetujui mendapat `<nama-node>.<domain>` menuju IP internalnya, di Pi-hole dan Cloudflare (tanpa proxy). Nama
+     node diubah menjadi label DNS yang sah (huruf kecil, karakter lain menjadi `-`). Saat dinonaktifkan, record-nya
+     dihapus seperti record lama lainnya. Statusnya terlihat di halaman **DNS**
 6. **Tetap jalan saat server mati.** Traefik memakai file config terakhir yang sudah ditulis agent.
 
 ### Keamanan DNS (pola external-dns)
@@ -71,7 +75,7 @@ labels:
   - control-plane.port=3000           # opsional bila container hanya punya 1 port
 
 # Pengaturan DNS per container
-  - control-plane.dns.internal=true   # Pi-hole  (default true, domainnya harus ada di CP_PIHOLE_DOMAINS)
+  - control-plane.dns.internal=true   # Pi-hole  (default false, domainnya harus ada di CP_PIHOLE_DOMAINS)
   - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas public)
   - control-plane.private.restrict=true  # route private hanya untuk LAN/Tailscale (default true)
   - control-plane.dns.public=true     # Cloudflare ke IP publik (default false)
@@ -168,6 +172,20 @@ Node muncul otomatis di dashboard server.
 
 > Taruh server di belakang HTTPS (mis. Traefik di VM A) karena token dikirim di header.
 
+### Versi Traefik
+
+Tag image di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`) adalah versi target. Selalu tulis versi lengkap,
+supaya semua node menjalankan versi yang sama. Server membaca versi Traefik yang jalan di tiap node dari laporan agent:
+
+- Node yang versinya berbeda, atau yang Traefik-nya tidak jalan, muncul di Dashboard dan dikabarkan lewat Telegram.
+- Sekali sehari server mengecek rilis Traefik di GitHub (`CP_TRAEFIK_RELEASE_CHECK`). Patch baru di minor yang sama
+  muncul di Dashboard dan Telegram, karena biasanya berisi perbaikan keamanan. Versi minor atau major baru hanya
+  dikabarkan sekali lewat Telegram dan tampil di halaman node.
+
+Traefik tidak pernah diperbarui otomatis, karena versi yang rusak akan mematikan semua route sekaligus. Untuk update,
+naikkan tag di compose node, deploy ulang server, lalu jalankan ulang installer di satu node dulu. Bila route di node
+itu baik, lanjutkan ke node lain. Sebelum pindah minor atau major, baca catatan migrasi Traefik.
+
 ## Login
 
 Ada dua akun tetap, password-nya diatur lewat env:
@@ -198,8 +216,16 @@ Jangan isi `*` bila port 8040 bisa diakses langsung, karena alamat pengunjung ja
 | `/node` | Daftar node dan route yang bermasalah |
 | `/backup` | Kirim cadangan database sekarang |
 
-Bot juga mengabari sendiri bila node offline, sync DNS gagal, atau sertifikat Let's Encrypt gagal diminta atau
-diperpanjang. Pesan dikirim sekali setelah masalahnya bertahan sekitar 2 menit, lalu sekali lagi saat sudah normal.
+Bot juga mengabarkan sendiri semua yang muncul di **Perlu perhatian** pada Dashboard: node offline atau menunggu
+persetujuan, route bermasalah, Traefik yang tidak jalan atau versinya berbeda, rilis Traefik baru (lihat **Versi
+Traefik**), sertifikat yang gagal, hampir habis, atau belum dikirim ke node, masalah DNS, dan cadangan yang terlambat.
+Supaya tidak menjadi spam:
+
+- Tiap hal dikabarkan sekali setelah bertahan sekitar 2 menit, lalu sekali lagi setelah beres selama 2 menit. Node
+  yang online sebentar-sebentar tidak memicu pesan bolak-balik.
+- Peringatan (⚠️) yang naik menjadi masalah (🔴) dikabarkan sekali lagi. Yang turun kembali tidak.
+- Semua kabar pada saat yang sama digabung dalam satu pesan. Yang dihapus atau dinonaktifkan dilupakan tanpa pesan.
+- Cadangan terjadwal yang gagal dicoba lagi tiap jam, tetapi gagalnya dikabarkan sekali.
 
 Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hanya untuk SQLite. File dienkripsi dengan
 `CP_SECRET_KEY`, jadi **simpan kunci itu di tempat lain**: tanpa kunci itu cadangan tidak bisa dibuka.
@@ -240,8 +266,10 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
 | `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
 | `CP_PIHOLE_DOMAINS` | kosong | Domain (beserta subdomainnya) yang boleh didaftarkan ke Pi-hole lewat label, dipisah koma. Kosong = label tidak mendaftarkan apa pun. Route yang dibuat atau diedit di server tidak dibatasi |
+| `CP_NODE_DNS_DOMAIN` | kosong | DNS node seperti MagicDNS: tiap node yang disetujui mendapat `<nama-node>.<domain>` menuju IP internalnya, di Pi-hole dan Cloudflare. Kosong = mati |
 | `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
 | `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
+| `CP_TRAEFIK_RELEASE_CHECK` | `true` | Cek rilis Traefik di GitHub sekali sehari dan kabarkan bila ada versi baru. Tidak memasang apa pun |
 
 ## Konfigurasi agent (env `CP_*`)
 
@@ -307,6 +335,7 @@ server/app/
   telegram.py      bot Telegram (status, node, peringatan, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru
   traefik.py       builder dynamic config per node
+  traefik_version.py versi Traefik: target dari compose node, versi tiap node, cek rilis GitHub
   inventory.py     terima laporan agent, sinkron route label
   route_ops.py     create/edit/delete route (dipakai API & UI)
   api/agent.py     register / report / config / wait (long-poll)

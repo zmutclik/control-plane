@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Node - control-plane{% endblock %}
+{% block body_attr %}data-refresh="15"{% endblock %}
+{% block content %}
+<div class="head"><h1>Node</h1>{% if nodes %}<a class="btn" href="/ui/add-node">Tambah node</a>{% endif %}</div>
+
+<section class="panel">
+{% if not nodes %}
+<div class="empty"><h3>Belum ada node</h3><p>Pasang agent di sebuah VM, lalu VM itu muncul di sini.</p><a class="btn primary" href="/ui/add-node">Tambah node</a></div>
+{% else %}
+<div class="scroll"><table class="cards tight">
+<thead><tr><th>Node</th><th>Status</th><th>Alamat IP</th><th>Container</th><th>Route</th><th>Terakhir lapor</th></tr></thead><tbody>
+{% for n in nodes %}
+{% set issues = n.routes|map('route_state')|selectattr('level', 'equalto', 'bad')|list|length %}
+<tr>
+<td><a class="name" href="/ui/nodes/{{ n.id }}">{{ n.name }}</a></td>
+<td data-l="Status"><span>{{ m.status_node(n) }}{% if n.status == 'approved' and n.config_hash and n.config_hash != n.config_applied_hash %}<span class="sub t-warn">Config menunggu agent</span>{% endif %}</span></td>
+<td data-l="Alamat IP" class="num"><span>{{ n.effective_internal_ip or '-' }}{% if n.effective_public_ip %}<span class="sub">publik {{ n.effective_public_ip }}</span>{% endif %}</span></td>
+<td data-l="Container"><span class="num">{{ n.containers|selectattr('state','equalto','running')|list|length }} dari {{ n.containers|length }} jalan</span></td>
+<td data-l="Route"><span class="num">{{ n.routes|length }}{% if issues %}<span class="sub t-bad">{{ issues }} bermasalah</span>{% endif %}</span></td>
+<td data-l="Lapor" class="mute">{{ m.waktu(n.last_seen) }}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>{% endif %}
+</section>
+
+{% endblock %}

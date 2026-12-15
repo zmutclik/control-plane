@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Tambah node - control-plane{% endblock %}
 {% block content %}
-<div class="head"><div><p class="crumb"><a href="/">Node</a> / Tambah node</p><h1>Tambah node</h1><p>Jalankan satu perintah di VM, lalu VM itu mendaftar sendiri.</p></div></div>
+<div class="head"><div><p class="crumb"><a href="/ui/nodes">Node</a> / Tambah node</p><h1>Tambah node</h1><p>Jalankan satu perintah di VM, lalu VM itu mendaftar sendiri.</p></div></div>
 <ol class="steps">
 <li class="stack"><h2>Jalankan di VM baru</h2><p>Port 80 dan 443 VM harus kosong; bila sudah dipakai, lihat <b>Opsi lain</b>. Docker dipasang otomatis bila belum ada.</p>
 <div class="copy"><pre tabindex="0">curl -fsSL {{ server_url }}/install.sh | sudo sh</pre><button type="button" class="btn small" data-copy>Salin</button></div>
 <p class="mute">Saat diminta, masukkan isi <code>CP_ENROLL_TOKEN</code> dari server, lalu tekan Enter untuk folder bawaan.</p></li>
-<li class="stack"><h2>Periksa</h2><p>Node muncul di <a href="/">daftar node</a> dalam beberapa detik. Bila tidak muncul, lihat log agent:</p>
+<li class="stack"><h2>Periksa</h2><p>Node muncul di <a href="/ui/nodes">daftar node</a> dalam beberapa detik. Bila tidak muncul, lihat log agent:</p>
 <div class="copy"><pre tabindex="0">docker logs cp-agent</pre><button type="button" class="btn small" data-copy>Salin</button></div></li>
 </ol>
 <details class="panel"><summary>Opsi lain</summary><div class="panel-body stack">

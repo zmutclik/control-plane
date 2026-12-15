@@ -30,7 +30,7 @@ services:
     networks: [proxy]
 
   traefik:
-    image: traefik:v3.6
+    image: traefik:v3.6.25
     container_name: lab-traefik
     ports: ["8080:80", "8443:443"]
     command:

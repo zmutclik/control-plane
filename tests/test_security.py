@@ -26,7 +26,7 @@ S = Settings(dns_delete_delay=0)
 
 
 def labels(host=HOST, public=True):
-    return {"control-plane.host": host, "control-plane.dns.public": str(public).lower()}
+    return {"control-plane.dns.internal": "true", "control-plane.host": host, "control-plane.dns.public": str(public).lower()}
 
 
 def sync(db, *providers):
@@ -190,7 +190,7 @@ def test_label_publishes_only_allowed_domains_to_pihole(no_worker, client, db, c
     # route di server tidak dibatasi, dan tidak terhalang label node lain
     report(client, register(client, "vm-b"), [], internal_ip="10.0.0.12")
     assert client.post("/api/routes", auth=OPERATOR, json={
-        "node_id": 2, "name": "x", "hostnames": ["login.example.com"], "target_url": "http://10.0.0.9"}).status_code == 201
+        "node_id": 2, "name": "x", "hostnames": ["login.example.com"], "target_url": "http://10.0.0.9", "dns_internal": True}).status_code == 201
     assert desired_records(db, Settings(pihole_domains=""))["pihole"].keys() == {("login.example.com", "A")}
     assert not [c for c in dns_sync.hostname_conflicts(db, Settings(pihole_domains="")) if c.provider == "pihole"]
 
@@ -228,7 +228,7 @@ def test_dns_page_lists_blocked_hostnames(client, monkeypatch):
 # ---------- 2. pendaftaran node ----------
 def test_taken_name_needs_approval_and_old_agent_keeps_working(client):
     old = register(client, "vm-b")
-    report(client, old, [container("app", {"control-plane.host": "app.rs.local"})])
+    report(client, old, [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})])
     r = client.post("/api/agent/register", json={"name": "vm-b"}, headers={"Authorization": "Bearer enroll-123"})
     new = {"Authorization": f"Bearer {r.json()['token']}"}
     assert r.json()["status"] == "pending"
@@ -301,7 +301,7 @@ def test_long_poll_does_not_hold_database_connection(client):
 
 # ---------- 4. template Traefik ----------
 def test_template_rejected_in_route_and_middleware(client):
-    report(client, register(client), [container("app", {"control-plane.host": "app.rs.local"})])
+    report(client, register(client), [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})])
     base = {"node_id": 1, "name": "a", "hostnames": ["a.rs.local"], "target_url": "http://10.0.0.9"}
     for bad in ({"target_url": 'http://x{{ env "A" }}'}, {"hostnames": None, "rule": "Host(`a`) {{ nope }}"},
                 {"middlewares": ["{{ nope }}"]}, {"entrypoints": ["{{ nope }}"]}, {"cert_resolver": "{{ nope }}"}):
@@ -315,12 +315,12 @@ def test_template_rejected_in_route_and_middleware(client):
 def test_template_from_label_never_reaches_node(client):
     token = register(client)
     report(client, token, [
-        container("good", {"control-plane.host": "good.rs.local"}),
+        container("good", {"control-plane.dns.internal": "true", "control-plane.host": "good.rs.local"}),
         container("bad", {"traefik.enable": "true", "traefik.http.routers.bad.rule": "Host(`b.rs.local`) {{ nope }}",
                           "traefik.http.middlewares.m1.headers.x": "{{ nope }}",
                           "traefik.http.middlewares.{{m2.headers.x": "y",
                           "traefik.http.middlewares.ok.headers.x": "y"}),
-        container("net", {"control-plane.host": "n.rs.local"}, networks={"proxy": "{{ nope }}"}),
+        container("net", {"control-plane.dns.internal": "true", "control-plane.host": "n.rs.local"}, networks={"proxy": "{{ nope }}"}),
     ])
     http = get_config(client, token)["config"]["http"]
     assert set(http["routers"]) == set(http["services"]) == {"good"} and set(http["middlewares"]) == {"ok"}
@@ -338,15 +338,15 @@ def test_validators():
 def test_extra_hostname_cannot_be_smuggled_to_pihole(client, db):
     token = register(client)
     report(client, token, [
-        container("x", {"control-plane.host": "x.rs.local nas.rs.local"}),
-        container("ok", {"control-plane.host": "ok.rs.local"})])
+        container("x", {"control-plane.dns.internal": "true", "control-plane.host": "x.rs.local nas.rs.local"}),
+        container("ok", {"control-plane.dns.internal": "true", "control-plane.host": "ok.rs.local"})])
     assert set(desired_records(db, S)["pihole"]) == {("ok.rs.local", "A")}
     r = client.post("/api/routes", auth=OPERATOR, json={
         "node_id": 1, "name": "b", "hostnames": ["x.rs.local nas.rs.local"], "target_url": "http://10.0.0.9"})
     assert r.status_code == 422
 
     # IP dari agent: yang tidak valid diabaikan, sisa laporannya tetap diterima
-    report(client, token, [container("ok", {"control-plane.host": "ok.rs.local"})], internal_ip="10.6.6.6 nas.rs.local")
+    report(client, token, [container("ok", {"control-plane.dns.internal": "true", "control-plane.host": "ok.rs.local"})], internal_ip="10.6.6.6 nas.rs.local")
     assert client.get("/api/nodes", auth=ADMIN).json()[0]["internal_ip"] == "10.0.0.11"
 
 
@@ -437,7 +437,7 @@ def test_backup_upload_has_its_own_limit(client):
 
 def test_unsendable_route_is_refused(client):
     token = register(client)
-    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    report(client, token, [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})])
     base = {"node_id": 1, "name": "a", "hostnames": ["a.rs.local"], "target_url": "http://10.0.0.9"}
 
     def send(method, url, body, auth=OPERATOR):
@@ -453,7 +453,7 @@ def test_unsendable_route_is_refused(client):
 def test_unsendable_row_does_not_block_the_node(client, db):
     """Route yang telanjur tersimpan dari versi lama dilewati, sisanya tetap dikirim."""
     token = register(client)
-    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    report(client, token, [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})])
     db.add(Route(node_id=1, name="rusak", source="manual", rule="Host(`b.rs.local`)", target_url="http://10.0.0.9",
                  entrypoints=[BAD], middlewares=[]))
     db.get(Node, 1).label_middlewares = {"m": {"a": BAD}, "baik": {"a": "b"}}
@@ -470,7 +470,7 @@ def test_unsendable_row_does_not_block_the_node(client, db):
 def test_parallel_requests_do_not_stall_server(client, url, as_node):
     """Lebih banyak request daripada thread (40) dan koneksi (15). Bila macet, baru lepas setelah 30 detik."""
     token = register(client)
-    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    report(client, token, [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})])
     headers = {"Authorization": f"Bearer {token}"} if as_node else {}
 
     async def run():
@@ -494,7 +494,7 @@ def no_worker(monkeypatch):
 
 def test_overlapping_manual_sync_is_refused(no_worker, client, monkeypatch):
     token = register(client)
-    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    report(client, token, [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})])
     started, release = threading.Event(), threading.Event()
 
     class Slow(FakeProvider):
