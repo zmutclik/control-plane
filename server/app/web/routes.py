@@ -371,7 +371,11 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 @router.get("/ui/nodes")
 def nodes_page(request: Request, db: Session = Depends(get_db)):
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
-    return templates.TemplateResponse(request, "nodes.html", {"nodes": nodes})
+    traefik = {}
+    for n in nodes:  # versi yang jalan, dan apakah container-nya jalan
+        if c := traefik_container(n):
+            traefik[n.id] = {"version": running_version(c) or "?", "running": c.state == "running"}
+    return templates.TemplateResponse(request, "nodes.html", {"nodes": nodes, "traefik": traefik, "target": target()})
 
 
 @router.get("/ui/add-node")

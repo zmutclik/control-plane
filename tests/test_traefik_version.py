@@ -230,3 +230,16 @@ def test_telegram_alert_and_command_explain_why(client, db, bot, tg, clock):  # 
     reply = tg.texts()[-1]
     assert reply.startswith("Traefik target v3.6.25, cek rilis") and "⚠️ <b>Patch v3.6.26</b>" in reply
     assert "ℹ️ <b>Versi baru v3.8.2</b>" in reply
+
+
+def test_nodes_list_shows_traefik_version(client):
+    report(client, register(client, "vm-a"), [traefik()])
+    report(client, register(client, "vm-b"), [traefik("v3.7.22")])
+    report(client, register(client, "vm-c"), [traefik(state="exited")])
+    report(client, register(client, "vm-d"), [container("app")])
+    rows = client.get("/ui/nodes").text.split("<tr>")[2:]
+    cell = [r.split('data-l="Traefik">')[1].split("</td>")[0] for r in rows]
+    assert cell[0] == f'<span class="num">{TARGET}</span>'
+    assert cell[1] == f'<span class="num">v3.7.22<span class="sub t-warn">target {TARGET}</span></span>'
+    assert "tidak jalan" in cell[2]
+    assert cell[3] == '<span class="num">-</span>'
