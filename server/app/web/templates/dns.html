@@ -30,7 +30,7 @@
 {%- else %}Isi <code>CP_NODE_DNS_DOMAIN</code> di server, misalnya <code>node.rs.local</code>, untuk menyalakannya.{% endif %}</p>
 {% if node_dns.hosts %}<div class="scroll"><table class="cards"><thead><tr><th>Node</th><th>Hostname</th><th>IP internal</th></tr></thead><tbody>
 {% for h in node_dns.hosts %}<tr><td><a class="name" href="/ui/nodes/{{ h.node.id }}">{{ h.node.name }}</a></td>
-<td data-l="Hostname">{% if h.host %}<code>{{ h.host }}</code>{% else %}<span class="mute">Nama node tidak bisa dijadikan hostname</span>{% endif %}</td>
+<td data-l="Hostname">{% if h.host %}{{ m.host_link(h.host, h.url) }}{% else %}<span class="mute">Nama node tidak bisa dijadikan hostname</span>{% endif %}</td>
 <td data-l="IP internal" class="num">{{ h.ip or '-' }}{% if not h.ip %} <span class="mute">belum diketahui, record tidak dibuat</span>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{% endif %}</div></section>
 
