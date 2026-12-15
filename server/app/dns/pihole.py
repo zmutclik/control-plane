@@ -88,6 +88,21 @@ class PiholeProvider:
         if self._hosts is not None and entry in self._hosts:
             self._hosts.remove(entry)
 
+    # ---------- statistik (jendela 24 jam milik FTL) ----------
+    def stats(self, top: int = 10) -> dict:
+        """Ringkasan, domain dan klien teratas. Butuh password yang boleh membaca statistik."""
+        return {
+            "summary": self._req("GET", "/api/stats/summary").json(),
+            "domains": self._req("GET", "/api/stats/top_domains", params={"count": top}).json().get("domains", []),
+            "blocked": self._req("GET", "/api/stats/top_domains", params={"count": top, "blocked": "true"}).json().get("domains", []),
+            "clients": self._req("GET", "/api/stats/top_clients", params={"count": top}).json().get("clients", []),
+        }
+
+    def query_count(self, domain: str, since: int) -> int:
+        """Jumlah query untuk satu nama persis sejak unix time `since`."""
+        data = self._req("GET", "/api/queries", params={"domain": domain, "from": since, "length": 1}).json()
+        return int(data.get("recordsFiltered") or 0)
+
     def close(self) -> None:
         try:
             if self._sid:

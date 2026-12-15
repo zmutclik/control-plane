@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Trafik DNS - control-plane{% endblock %}
+{% block content %}
+{% set pi, cf = t.pihole, t.cloudflare %}
+<div class="head"><div><h1>Trafik DNS</h1><p>Query 24 jam terakhir. Diambil {{ m.waktu(t.at) }}, diperbarui paling cepat tiap menit.</p></div>
+<div class="actions"><a class="btn" href="/ui/dns">Kembali ke DNS</a>{% if pi or cf %}<a class="btn primary" href="/ui/dns/traffic?refresh=1">Muat ulang</a>{% endif %}</div></div>
+
+{% if not pi and not cf %}<section class="panel"><div class="empty"><h3>Pi-hole dan Cloudflare belum diatur</h3><p>Isi <code>CP_PIHOLE_URL</code> dan <code>CP_PIHOLE_PASSWORD</code> untuk trafik lokal, atau <a href="/ui/certificates/cloudflare">hubungkan Cloudflare</a> untuk trafik publik.</p></div></section>
+{% else %}
+
+<section class="tiles" aria-label="Ringkasan">
+<div class="tile"><span class="lbl">Lokal (Pi-hole)</span>
+{% if not pi %}<span class="val">Belum diatur</span><span class="st">Isi <code>CP_PIHOLE_URL</code> di server</span>
+{% elif pi.error %}<span class="val">Tidak terbaca</span><span class="st bad">Lihat alasannya di bawah</span>
+{% else %}<span class="val num">{{ pi.total|angka }}<small> query</small></span><span class="st ok">{{ pi.clients|angka }} klien aktif, {{ '%.1f'|format(pi.percent_blocked) }}% diblokir</span>{% endif %}</div>
+<div class="tile"><span class="lbl">Publik (Cloudflare)</span>
+{% if not cf %}<span class="val">Belum diatur</span><span class="st"><a href="/ui/certificates/cloudflare">Hubungkan Cloudflare</a></span>
+{% elif cf.error %}<span class="val">Tidak terbaca</span><span class="st bad">Lihat alasannya di bawah</span>
+{% elif not cf.zones %}<span class="val">-</span><span class="st">Belum ada record di Cloudflare</span>
+{% else %}{% set zbad = cf.zones|selectattr('error')|list %}<span class="val num">{{ cf.total|angka }}<small> query</small></span>
+<span class="st {{ 'bad' if zbad else 'ok' }}">{{ '%d zone tidak terbaca'|format(zbad|length) if zbad else '%d zone'|format(cf.zones|length) }}</span>{% endif %}</div>
+</section>
+
+{% if pi and pi.error %}<div class="note bad"><div><b>Statistik Pi-hole tidak terbaca:</b> {{ pi.error }}</div></div>{% endif %}
+{% if cf and cf.error %}<div class="note bad"><div><b>Statistik Cloudflare tidak terbaca:</b> {{ cf.error }}</div></div>{% endif %}
+{% for z in (cf.zones if cf and not cf.error else []) if z.error %}<div class="note bad"><div><b>Trafik zone {{ z.name }} tidak terbaca:</b> {{ z.error }}
+<br>Token Cloudflare perlu izin <b>Zone, Analytics, Read</b> selain izin DNS. Tambahkan di dasbor Cloudflare, tanpa perlu mengganti token di server.</div></div>{% endfor %}
+
+<section class="panel"><div class="panel-head"><div><h2>Per hostname</h2><p>Hostname yang dikelola control-plane. Lokal dihitung Pi-hole, publik dihitung nameserver Cloudflare. Query yang dijawab cache resolver lain tidak terhitung.</p></div>
+{% if rows %}<div class="filter" data-filter="#tbl-traffic" data-none="#none-traffic"><input type="search" placeholder="Cari hostname" aria-label="Cari hostname"></div>{% endif %}</div>
+{% if rows %}<div class="scroll"><table class="cards" id="tbl-traffic"><thead><tr><th>Hostname</th><th class="end">Lokal</th><th class="end">Publik</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ m.host_link(r.name, urls.get(r.name)) }}</td>
+<td data-l="Lokal" class="end num">{% if r.in_local %}{{ r.local|angka }}{% else %}<span class="mute">-</span>{% endif %}</td>
+<td data-l="Publik" class="end num">{% if r.in_public %}{% if r.public is none %}<span class="mute" title="Di luar 1.000 nama teratas zone ini">sedikit</span>{% else %}{{ r.public|angka }}{% endif %}{% else %}<span class="mute">-</span>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div><div class="empty" id="none-traffic" hidden><h3>Tidak ada hostname yang cocok</h3></div>
+{% else %}<div class="empty"><h3>Belum ada record</h3><p>Hostname muncul di sini setelah didaftarkan ke Pi-hole atau Cloudflare.</p></div>{% endif %}</section>
+
+{% macro daftar(judul, items, kolom) %}<div><h3>{{ judul }}</h3>{% if items %}<table class="mini"><thead><tr><th>{{ kolom }}</th><th class="end">Query</th></tr></thead><tbody>
+{% for it in items %}<tr><td><code>{{ it[0] }}</code>{% if it|length > 2 and it[1] != it[0] %} <span class="mute">{{ it[1] }}</span>{% endif %}</td><td class="end num">{{ it[-1]|angka }}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p class="mute">Belum ada.</p>{% endif %}</div>{% endmacro %}
+
+{% if pi and not pi.error %}<section class="panel"><div class="panel-head"><div><h2>Seluruh jaringan lokal</h2><p>Semua query yang masuk ke Pi-hole <span class="mute">{{ s.pihole_url }}</span>, bukan hanya hostname di atas.</p></div></div>
+<div class="panel-body"><p class="mute">{{ pi.cached|angka }} dijawab dari cache, {{ pi.forwarded|angka }} diteruskan ke upstream, {{ pi.blocked|angka }} diblokir, {{ pi.unique_domains|angka }} domain berbeda.</p>
+<div class="cols">{{ daftar('Domain teratas', pi.top_domains, 'Domain') }}{{ daftar('Diblokir teratas', pi.top_blocked, 'Domain') }}{{ daftar('Klien teratas', pi.top_clients, 'Klien') }}</div></div></section>{% endif %}
+
+{% for z in (cf.zones if cf and not cf.error else []) if not z.error %}<section class="panel"><div class="panel-head"><div><h2>Zone {{ z.name }}</h2><p>Semua nama di zone ini yang ditanyakan ke Cloudflare dari internet.</p></div><span class="st ok num">{{ z.total|angka }} query</span></div>
+<div class="panel-body">{{ daftar('Nama teratas', z.top, 'Nama') }}</div></section>{% endfor %}
+{% endif %}
+{% endblock %}

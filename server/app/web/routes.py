@@ -21,6 +21,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..dns import cloudflare
 from ..dns import sync as dns_sync
+from ..dns import traffic as dns_traffic
 from ..installer import public_url
 from ..inventory import audit, node_config, refresh_node_config, resolve_claim
 from ..labels import hosts_from_rule
@@ -189,6 +190,7 @@ def days_left(c: Certificate) -> int:
 
 _STATIC = Path(__file__).parent / "static"
 templates.env.filters["route_state"] = route_state
+templates.env.filters["angka"] = lambda n: "-" if n is None else f"{n:,}".replace(",", ".")
 # Nama perubahan di Riwayat, dipakai juga ringkasan di Dashboard
 AUDIT_NAMES = {
     "login.failed": "Login gagal", "node.register": "Node mendaftar", "node.reregister": "Node mendaftar ulang",
@@ -772,6 +774,21 @@ def _node_dns(db: Session) -> dict:
         port = h["node"].web_port(False)
         h["url"] = f"http://{h['host']}{'' if port == 80 else f':{port}'}/" if h["host"] else ""
     return {"domain": domain, "invalid": bool(s.node_dns_domain.strip()) and not domain, "hosts": hosts}
+
+
+@router.get("/ui/dns/traffic")
+def dns_traffic_page(request: Request, db: Session = Depends(get_db), refresh: bool = False):
+    if refresh:  # tombol "Muat ulang": ambil baru, lalu kembali ke alamat tanpa ?refresh supaya F5 tidak mengulanginya
+        dns_traffic.collect(db, get_settings(), refresh=True)
+        return _back("/ui/dns/traffic")
+    t = dns_traffic.collect(db, get_settings())
+    local = (t["pihole"] or {}).get("hosts", {})
+    public = (t["cloudflare"] or {}).get("hosts", {})
+    rows = [{"name": h, "local": local.get(h), "public": public.get(h), "in_local": h in local, "in_public": h in public}
+            for h in t["hosts"]]
+    rows.sort(key=lambda r: (-((r["local"] or 0) + (r["public"] or 0)), r["name"]))
+    return templates.TemplateResponse(request, "dns_traffic.html", {
+        "t": t, "rows": rows, "urls": _host_urls(db), "s": get_settings()})
 
 
 @router.post("/ui/dns/sync")

@@ -86,9 +86,17 @@ Cara backend dihubungi (otomatis, berurutan):
 `network_mode: host` → IP container di network Traefik (`CP_DOCKER_NETWORK`, default `proxy`)
 → port yang di-publish di IP host → IP container di network lain.
 
+### Trafik DNS
+
+Menu **DNS** > **Trafik** menampilkan jumlah query 24 jam terakhir untuk tiap hostname yang dikelola, lokal
+dari Pi-hole (`/api/stats/*`, `/api/queries`) dan publik dari GraphQL Analytics Cloudflare
+(`dnsAnalyticsAdaptiveGroups`). Ada juga ringkasan seluruh jaringan Pi-hole dan nama teratas tiap zone Cloudflare.
+Data tidak disimpan; diambil saat halaman dibuka dan diingat 60 detik. Query yang dijawab cache resolver lain
+(browser, router, ISP) tidak terhitung, jadi angkanya adalah batas bawah, bukan jumlah pengunjung.
+
 ## Sertifikat Let's Encrypt lewat Cloudflare
 
-1. Isi `CP_CLOUDFLARE_API_TOKEN` di `.env` (izin Zone:Read + DNS:Edit, hanya untuk domain terkait), jalankan ulang
+1. Isi `CP_CLOUDFLARE_API_TOKEN` di `.env` (izin Zone:Read + DNS:Edit, ditambah Analytics:Read untuk trafik DNS, hanya untuk domain terkait), jalankan ulang
    server, lalu periksa hasilnya di menu **Sertifikat** > **Cloudflare**.
 2. **Minta Let's Encrypt**, isi domain (mis. `*.rsud.id, rsud.id`), lalu centang node tujuannya.
 
@@ -259,7 +267,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_DNS_DELETE_DELAY` | `600` | Detik menunggu sebelum menghapus, supaya container yang dibuat ulang tidak kehilangan DNS. `0` = langsung |
 | `CP_AUDIT_KEEP_DAYS` | `365` | Riwayat yang lebih tua dihapus. `0` = disimpan selamanya |
 | `CP_DNS_ADOPT_EXISTING` | `false` | Ambil alih record manual yang bentrok |
-| `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit |
+| `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit (+ Analytics:Read untuk trafik DNS) |
 | `CP_CLOUDFLARE_DNS_SYNC` | `true` | `false` = token hanya untuk sertifikat, record DNS tidak dikelola |
 | `CP_ACME_DIRECTORY` | Let's Encrypt produksi | Ganti ke URL staging untuk percobaan |
 | `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
