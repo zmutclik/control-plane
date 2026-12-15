@@ -1,7 +1,5 @@
 """Update Traefik dari halaman node: permintaan admin, agent membuat ulang container, dan kembali bila gagal."""
-import io
 import json
-import tarfile
 
 import pytest
 from conftest import ADMIN, container, register, report
@@ -9,7 +7,6 @@ from conftest import ADMIN, container, register, report
 from app import app_settings
 from app.db import SessionLocal
 from app.models import Node
-from app.traefik_version import TARGET, compose_target, target
 from cp_agent.main import Agent, AgentConfig
 from cp_agent.traefik_update import NAME, OLD, TraefikUpdater, UpdateError, clone_args
 
@@ -237,17 +234,16 @@ def test_admin_updates_node_from_ui(client, db, tmp_path):
     agent.sync_once()  # melapor hasilnya
     page = client.get("/ui/nodes/1").text
     assert "Update ke v3.8.2 berhasil" in page
-    assert "versi v3.8.2, target v3.6.25" in client.get("/").text  # target belum diganti
-    assert "Jadikan v3.8.2 target semua node" in page
+    assert "versi v3.8.2, lebih baru dari target v3.6.25. Bila sudah baik, naikkan tag" in client.get("/").text
+    assert "Jadikan" not in page
 
     pulls = len([c for c in api.calls if c[0] == "pull"])
     agent.sync_once()  # permintaan yang sama tidak dijalankan lagi
     assert len([c for c in api.calls if c[0] == "pull"]) == pulls
 
-    client.post("/ui/nodes/1/traefik", data={"version": "v3.8.2", "action": "target"})
-    assert target() == "v3.8.2" and "Semua baik" in client.get("/").text
-    audit = client.get("/ui/audit").text
-    assert "Update Traefik diminta" in audit and "Target Traefik diganti" in audit
+    assert "Update Traefik diminta" in client.get("/ui/audit").text
+    r = client.post("/ui/nodes/1/traefik", data={"version": "v3.8.2", "action": "target"})
+    assert r.status_code == 400  # target hanya dari compose node
 
 
 def test_failed_update_is_reported_and_can_be_cancelled(client, db, tmp_path):
@@ -255,8 +251,7 @@ def test_failed_update_is_reported_and_can_be_cancelled(client, db, tmp_path):
     agent = make_agent(client, tmp_path, api)
     agent.sync_once()
     store_versions(db, "v3.8.2", "v3.6.25")
-    client.post("/ui/nodes/1/traefik", data={"version": "v3.8.2", "make_target": "true"})
-    assert target() == "v3.8.2"
+    client.post("/ui/nodes/1/traefik", data={"version": "v3.8.2"})
     agent.sync_once()
     agent.sync_once()
     assert api.by_name[NAME]["Config"]["Image"] == "traefik:v3.6.25"
@@ -266,7 +261,7 @@ def test_failed_update_is_reported_and_can_be_cancelled(client, db, tmp_path):
 
     client.post("/ui/nodes/1/traefik", data={"action": "cancel"})
     assert "gagal diperbarui" not in client.get("/").text
-    assert "versi v3.6.25, target v3.8.2" in client.get("/").text
+    assert "Semua baik" in client.get("/").text
 
 
 def test_update_request_is_validated(client, db):
@@ -305,28 +300,16 @@ def test_old_agent_gets_order_but_page_explains(client, db):
     assert "belum bisa update Traefik" in client.get("/ui/nodes/1").text
 
 
-def test_installer_bundle_uses_chosen_target(client, db):
-    def compose():
-        r = client.get("/install/node.tar.gz", headers={"Authorization": "Bearer enroll-123"})
-        with tarfile.open(fileobj=io.BytesIO(r.content)) as tar:
-            return tar.extractfile("deploy/node/docker-compose.yml").read().decode()
-
-    assert f"image: traefik:{compose_target()}" in compose()
-    app_settings.put(db, TARGET, "v3.8.2")
-    db.commit()
-    text = compose()
-    assert "    image: traefik:v3.8.2\n" in text and "container_name: cp-traefik" in text
-
-
 def test_choices_start_from_node_version(client, db):
     report(client, register(client), [traefik_container("v3.7.22")])
-    store_versions(db, "v3.8.2", "v3.7.22", "v3.6.25", "v3.5.6")
+    store_versions(db, "v3.8.2", "v3.7.22", "v3.6.25", "v3.5.6", "v3.4.9", "v3.3.7")
     page = client.get("/ui/nodes/1").text
+    options = page.split('id="tv"')[1].split("</select>")[0]
     assert '<option value="v3.8.2" selected>' in page  # versi node sudah patch terbaru: tawarkan minor berikutnya
     assert '<option value="v3.7.22" >v3.7.22 (sekarang)' in page
-    assert 'value="v3.6.25"' not in page.split('id="tv"')[1].split("</select>")[0]  # target lebih lama: tidak ditawarkan
-    assert "v3.5.6" not in page
-    assert "Jadikan v3.7.22 target semua node" in page
+    assert all(f'value="{v}"' in options for v in ("v3.6.25", "v3.5.6", "v3.4.9"))  # 3 versi lama untuk downgrade
+    assert "v3.3.7" not in options
+    assert "Traefik versi v3.7.22, lebih baru dari target v3.6.25. Bila sudah baik, naikkan tag" in client.get("/").text
 
     store_versions(db, "v3.8.2", "v3.7.23", "v3.6.25")
     assert '<option value="v3.7.23" selected>' in client.get("/ui/nodes/1").text  # patch di minor yang sama dulu

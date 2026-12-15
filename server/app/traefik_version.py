@@ -1,8 +1,7 @@
 """Versi Traefik: target, versi yang jalan di tiap node, rilis terbaru di GitHub, dan update dari UI.
 
-Target bawaan adalah tag image di deploy/node/docker-compose.yml. Admin bisa menggantinya di halaman node; installer
-lalu membagikan compose dengan tag itu. Server tidak pernah memperbarui Traefik sendiri: admin meminta update per node,
-dan agent di node itu membuat ulang container Traefik (lihat agent/cp_agent/traefik_update.py).
+Target adalah tag image di deploy/node/docker-compose.yml. Server tidak pernah memperbarui Traefik sendiri: admin
+meminta update per node, dan agent di node itu membuat ulang container Traefik (lihat agent/cp_agent/traefik_update.py).
 """
 from __future__ import annotations
 
@@ -20,7 +19,6 @@ import httpx
 from sqlalchemy.orm import Session
 
 from . import app_settings
-from .db import SessionLocal
 from .models import Container, Node, utcnow
 
 log = logging.getLogger(__name__)
@@ -28,7 +26,6 @@ COMPOSE = Path(__file__).resolve().parents[2] / "deploy" / "node" / "docker-comp
 RELEASES_URL = "https://api.github.com/repos/traefik/traefik/releases?per_page=100"
 ADVISORY_URL = "https://api.github.com/repos/traefik/traefik/security-advisories/"
 _RELEASE = "traefik_release"
-TARGET = "traefik_target"  # target pilihan admin; kosong = tag di compose node
 _EVERY = timedelta(days=1)
 _RETRY = 3600  # detik, jeda setelah cek rilis gagal
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
@@ -48,26 +45,9 @@ def fmt(v: Version) -> str:
     return "v%d.%d.%d" % v
 
 
-def target() -> str:
-    """Versi yang dipasang installer dan dituju semua node: pilihan admin, atau tag image di compose node."""
-    with SessionLocal() as db:
-        chosen = parse(app_settings.get(db, TARGET))
-    return fmt(chosen) if chosen else compose_target()
-
-
-def set_target(db: Session, version: str) -> None:
-    v = parse(version)
-    app_settings.put(db, TARGET, "" if not v or fmt(v) == compose_target() else fmt(v))
-
-
-def compose_tag(text: str, version: str) -> str:
-    """Compose node dengan tag image Traefik diganti `version`."""
-    return re.sub(r"^(\s*image:\s*traefik:)[^\s#]+", lambda m: m[1] + version, text, count=1, flags=re.M)
-
-
 @lru_cache
-def compose_target() -> str:
-    """Tag image Traefik di compose node. Kosong bila bukan versi lengkap."""
+def target() -> str:
+    """Versi yang dipasang installer, dibaca dari tag image di compose node. Kosong bila bukan versi lengkap."""
     try:
         text = COMPOSE.read_text()
     except OSError:
@@ -128,16 +108,21 @@ def agent_order(node: Node) -> dict:
     return {"image": f"traefik:{fmt(v)}", "request": str(req.get("id", ""))} if v and req.get("id") else {}
 
 
+_OLDER = 3  # versi lebih lama yang ditawarkan, untuk downgrade
+
+
 def choices(db: Session, node: Node | None = None) -> list[str]:
-    """Versi yang bisa dipilih untuk node: versinya sekarang (atau target bila tidak diketahui), target, dan rilis
-    terbaru tiap minor yang tidak lebih lama dari itu. Versi yang lebih lama tidak ditawarkan."""
+    """Versi yang bisa dipilih untuk node: rilis terbaru tiap minor yang tidak lebih lama dari versi node sekarang
+    (atau target bila tidak diketahui), ditambah paling banyak _OLDER versi lebih lama di major yang sama."""
     data = json.loads(app_settings.get(db, _RELEASE) or "{}")
     goal = parse(target())
     c = traefik_container(node) if node is not None else None
     base = (parse(running_version(c)) if c else None) or goal
     found = {v for s in data.get("versions", []) if (v := parse(s))} | ({goal} if goal else set())
     if base:
-        found = {v for v in found if v >= base} | {base}
+        # Hanya major yang sama: config v3 tidak jalan di v2
+        older = sorted((v for v in found if v < base and v[0] == base[0]), reverse=True)[:_OLDER]
+        found = {v for v in found if v >= base} | {base} | set(older)
     return [fmt(v) for v in sorted(found, reverse=True)]
 
 
@@ -165,6 +150,9 @@ def node_problem(node: Node) -> tuple[str, str]:
         return "bad", f"tidak jalan (status {c.state or 'tidak diketahui'}). Periksa di VM dengan docker logs {c.name}."
     want, have = target(), running_version(c)
     if want and have != want:
+        if (h := parse(have)) and h > parse(want):  # node sudah lebih baru: yang tertinggal targetnya
+            return "warn", (f"versi {have}, lebih baru dari target {want}. Bila sudah baik, naikkan tag Traefik di "
+                            "deploy/node/docker-compose.yml.")
         return "warn", f"versi {have or 'tidak diketahui'}, target {want}. Update lewat tab Pengaturan di halaman node."
     return "", ""
 

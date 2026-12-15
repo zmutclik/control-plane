@@ -30,7 +30,7 @@ from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
 from ..traefik_version import (choices, explain, node_problem, release_info, request_update, running_version,
-                               set_target, suggested, target, traefik_container, update_state)
+                               suggested, target, traefik_container, update_state)
 from ..validate import is_hostname, is_ip
 from . import chart
 
@@ -177,7 +177,6 @@ _OK = {
     "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, kirim lagi lewat menu Sertifikat.",
     "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
     "traefik": "Permintaan update dikirim ke agent.",
-    "traefik-target": "Target Traefik diganti.",
     "traefik-cancel": "Permintaan update dibatalkan.",
 }
 
@@ -424,12 +423,12 @@ def node_update(
 
 @router.post("/ui/nodes/{node_id}/traefik")
 def node_traefik(
-    node_id: int, version: str = Form(""), make_target: bool = Form(False), action: str = Form("update"),
+    node_id: int, version: str = Form(""), action: str = Form("update"),
     db: Session = Depends(get_db), user: str = Depends(require_admin),
 ):
-    """Update Traefik di node ini lewat agent, dan bila dicentang jadikan versinya target semua node."""
+    """Minta agent node ini memasang versi Traefik pilihan admin, atau batalkan permintaannya."""
     node = db.get(Node, node_id)
-    if node is None or action not in {"update", "target", "cancel"}:
+    if node is None or action not in {"update", "cancel"}:
         raise HTTPException(400)
     back = f"/ui/nodes/{node_id}"
     if action == "cancel":
@@ -439,21 +438,16 @@ def node_traefik(
         return _back(f"{back}?ok=traefik-cancel#setelan")
     if version not in choices(db, node):
         return _back(f"{back}?error=" + quote("Pilih versi dari daftar.") + "#setelan")
-    if make_target or action == "target":
-        old = target()
-        set_target(db, version)
-        audit(db, user, "traefik.target", f"{old} -> {version}")
-    if action == "update":
-        if node.status != "approved":
-            return _back(f"{back}?error=" + quote("Node belum disetujui.") + "#setelan")
-        tr = traefik_container(node)
-        if tr is None or tr.name != "cp-traefik":
-            return _back(f"{back}?error=" + quote("Container cp-traefik dari installer tidak ada di node ini, "
-                                                  "jadi agent tidak bisa memperbaruinya.") + "#setelan")
-        request_update(node, version, user)
-        audit(db, user, "traefik.update", f"{node.name}: {running_version(tr) or '?'} -> {version}")
+    if node.status != "approved":
+        return _back(f"{back}?error=" + quote("Node belum disetujui.") + "#setelan")
+    tr = traefik_container(node)
+    if tr is None or tr.name != "cp-traefik":
+        return _back(f"{back}?error=" + quote("Container cp-traefik dari installer tidak ada di node ini, "
+                                              "jadi agent tidak bisa memperbaruinya.") + "#setelan")
+    request_update(node, version, user)
+    audit(db, user, "traefik.update", f"{node.name}: {running_version(tr) or '?'} -> {version}")
     db.commit()
-    return _back(f"{back}?ok={'traefik' if action == 'update' else 'traefik-target'}#setelan")
+    return _back(f"{back}?ok=traefik#setelan")
 
 
 @router.post("/ui/nodes/{node_id}/claim")

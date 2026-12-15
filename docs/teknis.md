@@ -182,9 +182,8 @@ Node muncul otomatis di dashboard server.
 
 ### Versi Traefik
 
-Target bawaan adalah tag image di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`). Selalu tulis versi lengkap,
-supaya semua node menjalankan versi yang sama. Admin bisa mengganti target di halaman node; installer lalu membagikan
-compose dengan tag itu. Server membaca versi Traefik yang jalan di tiap node dari laporan agent:
+Tag image di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`) adalah versi target. Selalu tulis versi lengkap,
+supaya semua node menjalankan versi yang sama. Server membaca versi Traefik yang jalan di tiap node dari laporan agent:
 
 - Node yang versinya berbeda, atau yang Traefik-nya tidak jalan, muncul di Dashboard dan dikabarkan lewat Telegram.
 - Sekali sehari server mengecek rilis Traefik di GitHub (`CP_TRAEFIK_RELEASE_CHECK`). Patch baru di minor yang sama
@@ -201,15 +200,16 @@ compose dengan tag itu. Server membaca versi Traefik yang jalan di tiap node dar
 Traefik tidak pernah diperbarui otomatis, karena versi yang rusak akan mematikan semua route sekaligus. Update dilakukan
 admin per node, di tab **Pengaturan** halaman node, panel **Traefik**:
 
-1. Pilih versi (rilis terbaru tiap minor dari GitHub), lalu **Update Traefik node ini**. Sebelum pindah minor atau major,
-   baca panduan migrasinya (`/traefik` di Telegram menampilkan link-nya).
+1. Pilih versi, lalu **Update Traefik node ini**. Yang ditawarkan: rilis terbaru tiap minor dari GitHub yang tidak
+   lebih lama dari versi node, ditambah paling banyak 3 versi lebih lama di major yang sama untuk downgrade. Sebelum
+   pindah minor atau major, baca panduan migrasinya (`/traefik` di Telegram menampilkan link-nya).
 2. Agent di node itu menarik image `traefik:vX.Y.Z`, lalu membuat ulang container `cp-traefik` dengan setelan yang sama
    (command, volume, network, label compose). Traefik mati beberapa detik selama container diganti.
 3. Container baru harus tetap jalan dan port HTTP/HTTPS-nya menjawab selama 5 detik (paling lama ditunggu 45 detik).
    Bila tidak, agent memasang container lama lagi dan melaporkan alasannya beserta log terakhir. Kegagalan itu muncul di
    Dashboard dan Telegram sampai permintaannya dibatalkan atau update berikutnya berhasil.
-4. Bila route di node itu baik, klik **Jadikan vX.Y.Z target semua node**. Node lain lalu ditandai berbeda, dan bisa
-   diperbarui dengan cara yang sama.
+4. Bila route di node itu baik, perbarui node lain dengan cara yang sama, lalu naikkan tag di compose node dan deploy
+   server, supaya target dan installer ikut versi baru.
 
 Batasan:
 
@@ -218,7 +218,7 @@ Batasan:
   ulang installer sekali di VM itu.
 - File `docker-compose.yml` di VM tidak ikut diubah. `docker compose up -d` biasa tidak mengganggu, karena label compose
   ikut disalin ke container baru, tetapi `--force-recreate` atau mengubah file itu akan memasang lagi versi yang tertulis
-  di sana. Untuk memasang ulang, jalankan ulang installer saja: compose yang dibagikannya sudah memakai target terbaru.
+  di sana. Menjalankan ulang installer juga memasang versi target, jadi naikkan tag di compose node dulu.
 - Bila agent mati di tengah update, saat jalan lagi ia menyelesaikan atau membatalkan update itu, dan permintaannya
   tidak diulang.
 
