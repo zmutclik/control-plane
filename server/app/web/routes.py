@@ -251,14 +251,15 @@ def node_delete(node_id: int, db: Session = Depends(get_db), user: str = Depends
 @router.post("/ui/nodes/{node_id}/expose")
 def expose_container(
     node_id: int, container_name: str = Form(...), hostnames: str = Form(...), port: str = Form(""),
-    cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
+    dns_internal: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     """Buat route manual untuk container yang tidak punya label."""
     name = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in container_name)
     try:
         data = RouteCreate(
             node_id=node_id, name=name, container_name=container_name, hostnames=_csv(hostnames),
-            container_port=int(port) if port.strip().isdigit() else None, **_cf_fields(cf_target),
+            container_port=int(port) if port.strip().isdigit() else None, dns_internal=dns_internal,
+            **_cf_fields(cf_target),
         )
         create_route(db, data, user)
     except ValidationError as e:
@@ -271,13 +272,13 @@ def expose_container(
 @router.post("/ui/nodes/{node_id}/routes")
 def add_manual_route(
     node_id: int, name: str = Form(...), hostnames: str = Form(...), target_url: str = Form(...),
-    skip_tls_verify: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
+    skip_tls_verify: bool = Form(False), dns_internal: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     """Route ke layanan non-docker (mis. SIMRS di VM lain): target_url langsung."""
     try:
         create_route(db, RouteCreate(node_id=node_id, name=name.strip(), hostnames=_csv(hostnames),
                                      target_url=target_url.strip(), skip_tls_verify=skip_tls_verify,
-                                     **_cf_fields(cf_target)), user)
+                                     dns_internal=dns_internal, **_cf_fields(cf_target)), user)
     except ValidationError as e:
         return _back(f"/ui/nodes/{node_id}?error=" + quote(str(_err(e))))
     except HTTPException as e:

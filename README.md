@@ -72,8 +72,9 @@ lagi perintah yang sama.
 
 ![Halaman satu node: alamat tiap aplikasi dan statusnya](docs/ui-node.png)
 
-Alamat yang dibuat di sini otomatis didaftarkan ke Pi-hole bila Pi-hole sudah diatur. Alamat dari label container hanya
-didaftarkan bila domainnya ada di `CP_PIHOLE_DOMAINS`. Bila juga ingin memakai Cloudflare, pilih salah satu:
+DNS tidak dibuat otomatis. Centang **Pi-hole** saat membuat atau mengedit alamat bila ingin didaftarkan ke Pi-hole.
+Alamat dari label container perlu label `control-plane.dns.internal=true`, dan hanya didaftarkan bila domainnya ada di
+`CP_PIHOLE_DOMAINS`. Bila ingin memakai Cloudflare, pilih salah satu:
 
 - **Private**: memakai domain Anda, tetapi hanya bisa dibuka dari jaringan internal atau Tailscale.
 - **Publik**: bisa dibuka dari internet. Isi dulu IP publik di pengaturan node.

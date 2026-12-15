@@ -102,6 +102,7 @@
 <div class="fields">
 <div class="field"><label for="e-host">Hostname</label><input type="text" id="e-host" name="hostnames" required autofocus autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="app.rs.local" aria-describedby="e-host-h"><p class="hint" id="e-host-h">Pisahkan dengan koma bila lebih dari satu.</p></div>
 <div class="field"><label for="e-port">Port di dalam container</label><input type="text" id="e-port" name="port" inputmode="numeric" pattern="[0-9]{1,5}" required title="Angka port, misalnya 8080" aria-describedby="e-port-h"><p class="hint" id="e-port-h" data-porthint></p></div>
+<label class="check"><input type="checkbox" name="dns_internal" value="true"><span>Daftarkan ke Pi-hole (jaringan internal){% if not node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
 
@@ -112,6 +113,7 @@
 <div class="field"><label for="u-host">Hostname</label><input type="text" id="u-host" name="hostnames" required autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="lis.rs.local"><p class="hint">Pisahkan dengan koma bila lebih dari satu.</p></div>
 <div class="field"><label for="u-url">Alamat tujuan</label><input type="text" id="u-url" name="target_url" required autocomplete="off" pattern="\s*https?://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"><p class="hint">Harus bisa dijangkau dari VM {{ node.name }}.</p></div>
 <label class="check"><input type="checkbox" name="skip_tls_verify" value="true" checked><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa, jadi pakai hanya di jaringan yang dipercaya.</span></span></label>
+<label class="check"><input type="checkbox" name="dns_internal" value="true"><span>Daftarkan ke Pi-hole (jaringan internal){% if not node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>
 {% endblock %}

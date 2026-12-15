@@ -31,8 +31,8 @@ Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ad
    ditandai *diedit di server* dan tidak ditimpa label lagi (bisa di-reset ke nilai label).
    Agent menerima perubahan lewat long-poll dalam ±1 detik, lalu menulis file dynamic config
    Traefik secara atomik.
-5. **Server langsung sync DNS.** Setiap hostname route dibuatkan record:
-   - **Pi-hole** (`dns_internal`, default aktif): menuju IP internal VM
+5. **Server langsung sync DNS.** Hostname route dibuatkan record sesuai pilihan per route:
+   - **Pi-hole** (`dns_internal`, default tidak dibuat): menuju IP internal VM
    - **Cloudflare**, dipilih per route (default tidak dibuat):
      - **Private** (`dns_private`): menuju IP internal VM, tanpa proxy. Traefik hanya menerima pengunjung dari
        `CP_PRIVATE_RANGES` (LAN + Tailscale), kecuali `private_restrict` dimatikan
@@ -71,7 +71,7 @@ labels:
   - control-plane.port=3000           # opsional bila container hanya punya 1 port
 
 # Pengaturan DNS per container
-  - control-plane.dns.internal=true   # Pi-hole  (default true, domainnya harus ada di CP_PIHOLE_DOMAINS)
+  - control-plane.dns.internal=true   # Pi-hole  (default false, domainnya harus ada di CP_PIHOLE_DOMAINS)
   - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas public)
   - control-plane.private.restrict=true  # route private hanya untuk LAN/Tailscale (default true)
   - control-plane.dns.public=true     # Cloudflare ke IP publik (default false)

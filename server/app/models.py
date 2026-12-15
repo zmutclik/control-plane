@@ -132,7 +132,7 @@ class Route(Base):
     skip_tls_verify: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     # DNS
-    dns_internal: Mapped[bool] = mapped_column(Boolean, default=True)   # -> Pi-hole
+    dns_internal: Mapped[bool] = mapped_column(Boolean, default=False)  # -> Pi-hole, hanya bila dipilih
     # Cloudflare: paling banyak satu yang True (lihat cf_target)
     dns_public: Mapped[bool] = mapped_column(Boolean, default=False)    # -> IP publik node
     dns_private: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # -> IP internal node

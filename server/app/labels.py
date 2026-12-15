@@ -52,7 +52,7 @@ class RouteSpec:
     container_port: int | None = None
     scheme: str = "http"
     pass_host_header: bool = True
-    dns_internal: bool = True
+    dns_internal: bool = False
     dns_public: bool = False
     dns_private: bool = False
     private_restrict: bool = True
@@ -137,7 +137,7 @@ def parse_labels(
         original.setdefault(k.lower(), k)
     result = LabelResult()
 
-    dns_internal = _bool(lab.get("control-plane.dns.internal"), True)
+    dns_internal = _bool(lab.get("control-plane.dns.internal"), False)
     dns_public = _bool(lab.get("control-plane.dns.public"), False)
     dns_private = _bool(lab.get("control-plane.dns.private"), False)
     private_restrict = _bool(lab.get("control-plane.private.restrict"), True)

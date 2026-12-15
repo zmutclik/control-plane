@@ -91,3 +91,16 @@ def test_certificate_menu_badges(client):
         db.add(AcmeOrder(domains=["b.rs.local"], status="error", last_error="gagal"))
         db.commit()
         assert _badges(client) == (True, False)
+
+
+def test_new_routes_have_no_dns_unless_chosen(client):
+    nid = _node(client)  # route label a.rs.local tanpa label dns
+    client.post(f"/ui/nodes/{nid}/routes", auth=ADMIN,
+                data={"name": "lis", "hostnames": "lis.rs.local", "target_url": "http://10.0.0.5"})
+    client.post(f"/ui/nodes/{nid}/routes", auth=ADMIN,
+                data={"name": "pacs", "hostnames": "pacs.rs.local", "target_url": "http://10.0.0.6", "dns_internal": "true"})
+    routes = {r["name"]: r for r in client.get("/api/routes", auth=ADMIN).json()}
+    assert [(n, r["dns_internal"], r["dns_public"], r["dns_private"]) for n, r in sorted(routes.items())] == [
+        ("lis", False, False, False), ("pacs", True, False, False), ("web", False, False, False)]
+    page = client.get(f"/ui/routes/{routes['lis']['id']}", auth=ADMIN).text
+    assert 'name="dns_internal"' in page and 'name="dns_internal" value="true" checked' not in page

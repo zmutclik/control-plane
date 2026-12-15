@@ -44,8 +44,8 @@ class FakeProvider:
 def _setup(client):
     token = register(client)
     report(client, token, [
-        container("app", {"control-plane.host": "app.rs.local"}),
-        container("web", {"control-plane.host": "antrian.rsud.go.id", "control-plane.dns.public": "true"}),
+        container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"}),
+        container("web", {"control-plane.dns.internal": "true", "control-plane.host": "antrian.rsud.go.id", "control-plane.dns.public": "true"}),
     ], public_ip="203.0.113.5")
     return token
 
@@ -106,7 +106,7 @@ def test_recreated_container_keeps_dns(client, db, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(dns_sync.time, "monotonic", lambda: now[0])
     token, pi = register(client), FakeProvider("pihole")
-    app = [container("app", {"control-plane.host": "app.rs.local"})]
+    app = [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})]
     s = Settings(dns_delete_delay=600)
 
     def sync(containers, after):
@@ -128,7 +128,7 @@ def test_recreated_container_keeps_dns(client, db, monkeypatch):
 
 def test_repeated_results_logged_once(client, db):
     token, pi = register(client), FakeProvider("pihole")
-    report(client, token, [container("app", {"control-plane.host": "app.rs.local"})])
+    report(client, token, [container("app", {"control-plane.dns.internal": "true", "control-plane.host": "app.rs.local"})])
     for _ in range(3):
         run_sync(db, Settings(dns_dry_run=True), [pi])
     assert len(_dns_audit(db)) == 1
@@ -229,7 +229,7 @@ def test_dns_page_links_hostname(client):
     from app.db import SessionLocal
 
     token = register(client)
-    report(client, token, [container("whoami", {"control-plane.host": "whoami.rs.local"}, ports=[{"private": 80}])])
+    report(client, token, [container("whoami", {"control-plane.dns.internal": "true", "control-plane.host": "whoami.rs.local"}, ports=[{"private": 80}])])
     with SessionLocal() as db:
         db.add_all([DnsRecord(provider="pihole", name=n, content="10.0.0.11") for n in ("whoami.rs.local", "lama.rs.local")])
         db.add(DnsRecord(provider="cloudflare", name="whoami.rs.local", content="203.0.113.5", proxied=True))
@@ -245,7 +245,7 @@ def test_dns_page_links_hostname(client):
 def test_unreachable_provider_is_tried_once(client, db):
     """Pi-hole yang mati tidak boleh ditunggu lagi untuk setiap hostname. Penyedia lain tetap jalan."""
     token = register(client)
-    report(client, token, [container(f"a{i}", {"control-plane.host": f"a{i}.rs.local", "control-plane.dns.public": "true"})
+    report(client, token, [container(f"a{i}", {"control-plane.dns.internal": "true", "control-plane.host": f"a{i}.rs.local", "control-plane.dns.public": "true"})
                            for i in range(5)], public_ip="203.0.113.5")
     calls = []
 
