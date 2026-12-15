@@ -14,7 +14,8 @@
 <header class="top"><div class="top-in">
   <a class="brand" href="/"><img src="/static/logo.svg?v={{ asset_version }}" width="28" height="28" alt="">control-plane</a>
   {% if user %}<nav aria-label="Utama">
-    <a href="/" {{ 'aria-current=page' if path == '/' or path.startswith(('/ui/nodes', '/ui/routes')) }}>Node</a>
+    <a href="/" {{ 'aria-current=page' if path == '/' }}>Dashboard</a>
+    <a href="/ui/nodes" {{ 'aria-current=page' if path.startswith(('/ui/nodes', '/ui/routes', '/ui/add-node')) }}>Node</a>
     <a href="/ui/dns" {{ 'aria-current=page' if path == '/ui/dns' }}>DNS</a>
     <a href="/ui/certificates" {{ 'aria-current=page' if path.startswith('/ui/certificates') }}>Sertifikat
       {%- set b = badges.certs %}{% if b.problem %}<span class="badge bad" title="{{ b.problem }} sertifikat bermasalah">{{ b.problem }}<span class="vh"> bermasalah</span></span>{% endif %}

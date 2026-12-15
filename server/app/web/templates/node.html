@@ -3,7 +3,7 @@
 {% block title %}{{ node.name }} - control-plane{% endblock %}
 {% block content %}
 <div class="head"><div>
-<p class="crumb"><a href="/">Node</a> / {{ node.name }}</p>
+<p class="crumb"><a href="/ui/nodes">Node</a> / {{ node.name }}</p>
 <div class="title"><h1>{{ node.name }}</h1>{{ m.status_node(node) }}</div>
 <p>{{ node.effective_internal_ip or 'IP tidak diketahui' }}, terakhir lapor {{ m.waktu(node.last_seen) }}</p></div>
 </div>

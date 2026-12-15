@@ -28,7 +28,7 @@ from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, u
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
-from ..validate import is_hostname
+from ..validate import is_hostname, is_ip
 
 # Operator boleh melihat semua halaman dan mengelola route; endpoint lain meminta require_admin
 def _request_db(request: Request, db: Session = Depends(get_db)) -> None:
@@ -51,27 +51,63 @@ def _base_context(request: Request) -> dict:
     return ctx
 
 
-def cert_attention(db: Session) -> dict[str, int]:
-    """Hitungan untuk badge menu Sertifikat.
+def cert_issues(db: Session) -> list[dict]:
+    """Sertifikat yang perlu perhatian, satu butir per sertifikat atau permintaan Let's Encrypt.
 
-    problem: sertifikat kedaluwarsa atau hampir (lihat _expiring), CA bundle belum ada, perpanjangan atau
-    permintaan Let's Encrypt gagal. unsent: sertifikat yang cocok dengan route HTTPS di node yang belum dikirimi
+    kind problem: kedaluwarsa atau hampir (lihat _expiring), CA bundle belum ada, perpanjangan atau permintaan
+    Let's Encrypt gagal. kind unsent: sertifikat yang cocok dengan route HTTPS di node yang belum dikirimi
     sertifikat apa pun untuk hostname itu.
     """
-    certs = list(db.scalars(select(Certificate)))
-    orders = list(db.scalars(select(AcmeOrder)))
+    certs = list(db.scalars(select(Certificate).order_by(Certificate.not_after)))
+    orders = list(db.scalars(select(AcmeOrder).order_by(AcmeOrder.id)))
     auto = {o.certificate_id: o for o in orders if o.certificate_id}
-    problem = sum(1 for o in orders if o.certificate_id is None and o.status == "error")
-    problem += sum(1 for c in certs if days_left(c) < (14 if c.id in auto else 30) or not c.chain_complete
-                   or (c.id in auto and auto[c.id].status == "error"))
-    unsent: set[int] = set()
+    out = []
+
+    def item(kind: str, level: str, title: str, text: str, url: str, action: str) -> None:
+        out.append({"kind": kind, "level": level, "area": "Sertifikat", "title": title, "text": text, "url": url,
+                    "action": action})
+
+    for o in orders:
+        if o.certificate_id is None and o.status == "error":
+            item("problem", "bad", ", ".join(o.domains), f"gagal diminta ke Let's Encrypt: {o.last_error[:300]}",
+                 "/ui/certificates", "Lihat")
+    for c in certs:
+        d, order = days_left(c), auto.get(c.id)
+        why, level = [], "warn"
+        if order and order.status == "error":
+            why.append(f"perpanjangan otomatis gagal: {order.last_error[:300]}")
+            level = "bad"
+        if d < 0:
+            why.append("sudah kedaluwarsa")
+            level = "bad"
+        elif d < (14 if order else 30):
+            why.append(f"habis dalam {d} hari")
+            level = "bad" if d < 7 else level
+        if not c.chain_complete:
+            why.append("CA bundle belum ada, sebagian HP akan menolak")
+        if why:
+            item("problem", level, c.name, "; ".join(why) + ".", f"/ui/certificates/{c.id}",
+                 "Lihat" if order else "Perpanjang")
     if certs:
-        for r in db.scalars(select(Route).where(Route.enabled, Route.tls)):
+        unsent: dict[int, list[Route]] = {}
+        for r in db.scalars(select(Route).where(Route.enabled, Route.tls).order_by(Route.name)):
             on_node = [c for c in certs if r.node in c.nodes]
             for h in hosts_from_rule(r.rule):
                 if not best_certificate(on_node, h) and (c := best_certificate(certs, h)):
-                    unsent.add(c.id)
-    return {"problem": problem, "unsent": len(unsent)}
+                    if r not in unsent.setdefault(c.id, []):
+                        unsent[c.id].append(r)
+        for c in certs:
+            if rs := unsent.get(c.id):
+                where = ", ".join(f"{r.name} di {r.node.name}" for r in rs[:5]) + (" dan lainnya" if len(rs) > 5 else "")
+                item("unsent", "warn", c.name, f"Cocok untuk route {where}, tetapi belum dikirim ke node itu.",
+                     f"/ui/certificates/{c.id}", "Atur node")
+    return out
+
+
+def cert_attention(db: Session) -> dict[str, int]:
+    """Hitungan untuk badge menu Sertifikat, dari cert_issues."""
+    issues = cert_issues(db)
+    return {k: sum(1 for x in issues if x["kind"] == k) for k in ("problem", "unsent")}
 
 
 def _online(node: Node) -> bool:
@@ -151,8 +187,22 @@ def days_left(c: Certificate) -> int:
 
 _STATIC = Path(__file__).parent / "static"
 templates.env.filters["route_state"] = route_state
+# Nama perubahan di Riwayat, dipakai juga ringkasan di Dashboard
+AUDIT_NAMES = {
+    "login.failed": "Login gagal", "node.register": "Node mendaftar", "node.reregister": "Node mendaftar ulang",
+    "node.update": "Pengaturan node diubah", "node.delete": "Node dihapus", "config.changed": "Config Traefik berubah",
+    "route.create": "Route dibuat", "route.update": "Route diubah", "route.deleted": "Route dihapus",
+    "route.disabled": "Route dinonaktifkan", "route.reset": "Route dikembalikan ke label",
+    "middleware.put": "Middleware disimpan", "middleware.delete": "Middleware dihapus",
+    "certificate.save": "Sertifikat disimpan", "certificate.request": "Sertifikat diminta",
+    "certificate.failed": "Permintaan sertifikat gagal", "cloudflare.save": "Cloudflare diatur",
+    "cloudflare.delete": "Token Cloudflare dihapus", "certificate.delete": "Sertifikat dihapus",
+    "certificate.revoked": "Sertifikat ditarik dari node", "dns.sync": "Sync DNS", "backup.send": "Cadangan dikirim",
+    "backup.restore": "Cadangan dipulihkan", "dns.move": "Hostname dipindah node",
+    "node.claim.approve": "Agent pengganti disetujui", "node.claim.reject": "Agent pengganti ditolak",
+}
 templates.env.globals.update(
-    online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
+    audit_names=AUDIT_NAMES, online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
     asset_version=int(max(f.stat().st_mtime for f in _STATIC.iterdir())),
 )
 
@@ -178,12 +228,114 @@ def _err(e: ValidationError) -> str:
     return "; ".join(str(x.get("msg")).removeprefix("Value error, ") for x in e.errors())
 
 
+def _backup_state(db: Session) -> dict:
+    """Cadangan otomatis lewat Telegram: aktif atau tidak, kapan terakhir, dan apakah terlambat."""
+    from ..telegram import _last_backup
+
+    s = get_settings()
+    on = bool(s.telegram_bot_token and s.telegram_chat_id)
+    last = _last_backup(db) if on else None
+    every = s.backup_interval_days
+    # Pengiriman yang gagal dicoba lagi tiap jam, jadi beri kelonggaran sehari sebelum dianggap terlambat
+    late = on and every > 0 and last is not None and utcnow() - last > timedelta(days=every + 1)
+    return {"on": on, "last": last, "every": every, "late": late}
+
+
+def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
+    """Semua yang perlu ditindak, dari setiap menu. Urut: bermasalah dulu, lalu peringatan."""
+    s = get_settings()
+    out: list[dict] = []
+
+    def item(level: str, area: str, title: str, text: str, url: str, action: str, when=None) -> None:
+        out.append({"level": level, "area": area, "title": title, "text": text, "url": url, "action": action,
+                    "when": when})
+
+    # Node
+    for n in nodes:
+        link = f"/ui/nodes/{n.id}"
+        if n.status == "pending":
+            item("warn", "Node", n.name, f"({n.effective_internal_ip or 'IP tidak diketahui'}) ingin bergabung.",
+                 link, "Tinjau")
+        if n.claim:
+            item("warn", "Node", n.name, "Agent lain mendaftar dengan nama ini.", link, "Tinjau")
+        if n.status == "approved" and not _online(n):
+            item("bad", "Node", n.name, "Agent tidak melapor, terakhir", link, "Lihat", when=n.last_seen)
+    # Route di node aktif
+    for n in nodes:
+        if n.status != "approved":
+            continue
+        for r in n.routes:
+            st = route_state(r)
+            if st["level"] == "bad":
+                item("bad", "Route", r.name, f"di {n.name}: {st['label']}. {st['help']}", f"/ui/routes/{r.id}", "Perbaiki")
+            elif r.enabled and r.dns_internal and not is_ip(n.effective_internal_ip):
+                item("warn", "Route", r.name, f"di {n.name}: record Pi-hole tidak dibuat karena IP internal node belum diketahui.",
+                     f"/ui/nodes/{n.id}#setelan", "Isi IP")
+            elif r.enabled and r.cf_target != "none" and s.cloudflare_dns_on and not is_ip(r.cf_ip):
+                kind = "publik" if r.cf_target == "public" else "internal"
+                item("warn", "Route", r.name, f"di {n.name}: record Cloudflare tidak dibuat karena IP {kind} node belum diisi.",
+                     f"/ui/nodes/{n.id}#setelan", "Isi IP")
+    # Sertifikat
+    out += cert_issues(db)
+    # DNS
+    pihole_on = bool(s.pihole_url and s.pihole_password)
+    active = {"pihole": pihole_on, "cloudflare": s.cloudflare_dns_on}
+    last = dns_sync.last_result
+    if last and last.errors and (pihole_on or s.cloudflare_dns_on):
+        item("bad", "DNS", "Sync DNS gagal", f"dengan {len(last.errors)} error. {last.errors[0][:200]}", "/ui/dns", "Lihat DNS")
+    if s.dns_dry_run and (pihole_on or s.cloudflare_dns_on):
+        item("warn", "DNS", "Mode simulasi aktif.", "Record belum benar-benar dibuat sampai CP_DNS_DRY_RUN=false di server.",
+             "/ui/dns", "Lihat DNS")
+    conflicts = [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]]
+    if conflicts:
+        names = sorted({c.name for c in conflicts})
+        item("warn", "DNS", f"{len(names)} hostname diminta lebih dari satu node",
+             ", ".join(names[:5]) + (", dan lainnya" if len(names) > 5 else "") + ". Tentukan node pemiliknya.",
+             "/ui/dns", "Tinjau")
+    if pihole_on and (blocked := dns_sync.blocked_hostnames(db, s)):
+        item("warn", "DNS", f"{len(blocked)} hostname dari label tidak didaftarkan ke Pi-hole",
+             "karena domainnya tidak ada di CP_PIHOLE_DOMAINS: " + ", ".join(blocked[:5])
+             + (", dan lainnya" if len(blocked) > 5 else "") + ".", "/ui/dns", "Lihat DNS")
+    if s.node_dns_domain.strip() and not s.node_dns_zone:
+        item("warn", "DNS", "DNS node mati.", "CP_NODE_DNS_DOMAIN di server bukan domain yang benar.", "/ui/dns#node-dns",
+             "Lihat DNS")
+    # Cadangan
+    if backup["late"]:
+        item("warn", "Cadangan", "Cadangan otomatis terlambat.",
+             f"Seharusnya dikirim tiap {backup['every']} hari lewat Telegram. Periksa log server. Terakhir",
+             "", "", when=backup["last"])
+    return sorted(out, key=lambda x: x["level"] != "bad")
+
+
 @router.get("/")
 def dashboard(request: Request, db: Session = Depends(get_db)):
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
+    approved = [n for n in nodes if n.status == "approved"]
+    routes = [r for n in approved for r in n.routes if r.enabled]
+    certs = list(db.scalars(select(Certificate).order_by(Certificate.not_after)))
+    s = get_settings()
+    backup = _backup_state(db)
     return templates.TemplateResponse(request, "dashboard.html", {
-        "expiring": _expiring(db), "nodes": nodes, "dns_last": dns_sync.last_result, "s": get_settings(),
+        "items": attention(db, nodes, backup), "s": s, "backup": backup,
+        "summary": {
+            "nodes": len(approved), "online": sum(1 for n in approved if _online(n)),
+            "waiting": sum(1 for n in nodes if n.status == "pending" or n.claim),
+            "disabled": sum(1 for n in nodes if n.status == "disabled"),
+            "routes": len(routes), "routes_bad": sum(1 for r in routes if route_state(r)["level"] == "bad"),
+            "routes_waiting": sum(1 for r in routes if route_state(r)["level"] == "warn"),
+            "certs": len(certs), "cert_next": next((c for c in certs if days_left(c) >= 0), None),
+            "dns_records": db.scalar(select(func.count()).select_from(DnsRecord)),
+            "dns_on": bool(s.pihole_url and s.pihole_password) or s.cloudflare_dns_on,
+        },
+        "dns_last": dns_sync.last_result,
+        "recent": list(db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(8))),
     })
+
+
+@router.get("/ui/nodes")
+def nodes_page(request: Request, db: Session = Depends(get_db)):
+    nodes = list(db.scalars(select(Node).order_by(Node.name)))
+    return templates.TemplateResponse(request, "nodes.html", {"nodes": nodes})
 
 
 @router.get("/ui/add-node")
@@ -245,7 +397,7 @@ def node_delete(node_id: int, db: Session = Depends(get_db), user: str = Depends
         db.delete(node)
         db.commit()
         dns_sync.request_dns_sync()
-    return _back("/?ok=node-deleted")
+    return _back("/ui/nodes?ok=node-deleted")
 
 
 @router.post("/ui/nodes/{node_id}/expose")

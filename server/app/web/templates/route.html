@@ -3,7 +3,7 @@
 {% block title %}{{ r.name }} - control-plane{% endblock %}
 {% block content %}
 {% set st = route_state(r) %}
-<div class="head"><div><p class="crumb"><a href="/">Node</a> / <a href="/ui/nodes/{{ r.node_id }}#route">{{ r.node.name }}</a> / {{ r.name }}</p>
+<div class="head"><div><p class="crumb"><a href="/ui/nodes">Node</a> / <a href="/ui/nodes/{{ r.node_id }}#route">{{ r.node.name }}</a> / {{ r.name }}</p>
 <div class="title"><h1>{{ r.name }}</h1>{{ m.status_route(r) }}</div>{% if st.level != 'ok' %}<p>{{ st.help }}</p>{% endif %}</div></div>
 
 <section class="panel"><ul class="log plain">{% for o in own_certs %}<li>{{ m.host_link(o.host, host_url(r, o.host)) }}

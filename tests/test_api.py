@@ -97,7 +97,7 @@ def test_global_middleware_and_reregister(client):
 def test_ui_pages(client):
     token = register(client)
     report(client, token, [container("whoami", WHOAMI), container("db")])
-    for url in ["/", "/ui/nodes/1", "/ui/routes/1", "/ui/dns", "/ui/audit"]:
+    for url in ["/", "/ui/nodes", "/ui/nodes/1", "/ui/routes/1", "/ui/dns", "/ui/audit"]:
         r = client.get(url, auth=ADMIN)
         assert r.status_code == 200, (url, r.text[:300])
     r = client.post("/ui/nodes/1/expose", auth=ADMIN, data={"container_name": "db", "hostnames": "db.rs.local", "port": "5432"},
