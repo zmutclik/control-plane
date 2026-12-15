@@ -574,7 +574,16 @@ def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = Fal
         "cf_state": _cf_state(),
         "cf_routes": _cf_routes(db),
         "last": last, "s": get_settings(),
+        "node_dns": _node_dns(db),
     })
+
+
+def _node_dns(db: Session) -> dict:
+    s = get_settings()
+    domain = s.node_dns_zone
+    nodes = list(db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name))) if domain else []
+    return {"domain": domain, "invalid": bool(s.node_dns_domain.strip()) and not domain,
+            "hosts": [{"node": n, "host": dns_sync.node_hostname(n, domain), "ip": n.effective_internal_ip} for n in nodes]}
 
 
 @router.post("/ui/dns/sync")

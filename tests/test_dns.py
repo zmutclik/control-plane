@@ -258,3 +258,34 @@ def test_unreachable_provider_is_tried_once(client, db):
     res = run_sync(db, Settings(), [Down("pihole"), cf])
     assert len(calls) == 1 and res.errors == ["[pihole] ConnectTimeout"]
     assert len(cf.records) == 5
+
+
+def _records(p):
+    return {(r.name, r.content, r.proxied) for r in p.records.values()}
+
+
+def test_node_dns_like_magicdns(client, db, monkeypatch):
+    token = register(client, "VM_Lab.1")
+    report(client, token, [])  # tanpa route: DNS node tidak bergantung pada route
+    pi, cf = FakeProvider("pihole"), FakeProvider("cloudflare", zone="rs.id")
+
+    def sync(domain):
+        assert not run_sync(db, Settings(dns_delete_delay=0, node_dns_domain=domain), [pi, cf]).errors
+
+    sync("")
+    assert pi.records == cf.records == {}
+    sync("bukan domain!")
+    assert pi.records == cf.records == {}
+    sync(" Node.RS.id. ")
+    assert _records(pi) == _records(cf) == {("vm-lab-1.node.rs.id", "10.0.0.11", False)}
+
+    from app.web import routes  # noqa: PLC0415
+    monkeypatch.setattr(routes, "get_settings", lambda: Settings(node_dns_domain="node.rs.id"))
+    page = client.get("/ui/dns", auth=ADMIN).text
+    assert "vm-lab-1.node.rs.id" in page and "Node VM_Lab.1" in page and ">Aktif<" in page
+    monkeypatch.setattr(routes, "get_settings", lambda: Settings(node_dns_domain="x y"))
+    assert ">Domain salah<" in client.get("/ui/dns", auth=ADMIN).text
+
+    sync("")  # dikosongkan: record lama dihapus setelah delay (0 detik)
+    sync("")
+    assert pi.records == cf.records == {}

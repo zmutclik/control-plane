@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # Domain yang boleh diterbitkan lewat label container, pisahkan dengan koma. Kosong = tidak ada.
     # Route yang dibuat atau diedit di server tidak dibatasi.
     pihole_domains: str = ""
+    # DNS node seperti MagicDNS: <nama-node>.<domain> -> IP internal node, di Pi-hole dan Cloudflare. Kosong = mati
+    node_dns_domain: str = ""
 
     # ---------- Telegram ----------
     telegram_bot_token: str = ""         # dari @BotFather; kosong = bot dimatikan
@@ -75,6 +77,14 @@ class Settings(BaseSettings):
     def pihole_allows(self, host: str) -> bool:
         domains = (d.strip().lower().lstrip("*.").rstrip(".") for d in self.pihole_domains.split(","))
         return any(host == d or host.endswith("." + d) for d in domains if d)
+
+    @property
+    def node_dns_zone(self) -> str:
+        """CP_NODE_DNS_DOMAIN yang sudah dirapikan; kosong bila tidak diisi atau bukan domain yang sah."""
+        from .validate import is_hostname
+
+        d = self.node_dns_domain.strip().strip(".").lower()
+        return d if d and is_hostname(d) else ""
 
     @property
     def cloudflare_dns_on(self) -> bool:

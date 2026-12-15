@@ -17,6 +17,7 @@ Aturan aman:
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -76,6 +77,13 @@ def build_providers(s: Settings) -> list[DnsProvider]:
     return providers
 
 
+def node_hostname(node: Node, domain: str) -> str:
+    """<nama-node>.<domain>. Nama node dipilih agent, jadi diubah menjadi label DNS yang sah; kosong bila tidak bisa."""
+    label = re.sub(r"[^a-z0-9-]+", "-", node.name.lower()).strip("-")[:63].strip("-")
+    host = f"{label}.{domain}"
+    return host if label and domain and is_hostname(host) else ""
+
+
 @dataclass(frozen=True)
 class Claim:
     """Permintaan satu node atas satu hostname."""
@@ -102,9 +110,8 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
     """
     out: dict[str, dict[str, list[Claim]]] = {"pihole": {}, "cloudflare": {}}
 
-    def put(provider: str, node: Node, r: Route, rec: DesiredRecord) -> None:
+    def put(provider: str, node: Node, trusted: bool, rec: DesiredRecord) -> None:
         claims = out[provider].setdefault(rec.name, [])
-        trusted = r.source == "manual" or r.overridden
         allowed = trusted or provider != "pihole" or s.pihole_allows(rec.name)
         for i, c in enumerate(claims):
             if c.node is node:  # beberapa route satu node: isi record dari route pertama
@@ -114,8 +121,13 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
 
     nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)
                        .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
+    domain = s.node_dns_zone
     for node in nodes:
         ip_int = node.effective_internal_ip
+        if domain and is_ip(ip_int) and (host := node_hostname(node, domain)):
+            # diatur di env server, jadi tidak dibatasi CP_PIHOLE_DOMAINS
+            put("pihole", node, True, DesiredRecord(host, ip_int))
+            put("cloudflare", node, True, DesiredRecord(host, ip_int, proxied=False))
         for r in node.routes:
             if not r.enabled:
                 continue
@@ -123,12 +135,13 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
                 if not is_hostname(host):
                     log.warning("hostname %r di node %s tidak valid, DNS-nya dilewati", host, node.name)
                     continue
+                trusted = r.source == "manual" or r.overridden
                 if r.dns_internal and is_ip(ip_int):
-                    put("pihole", node, r, DesiredRecord(host, ip_int))
+                    put("pihole", node, trusted, DesiredRecord(host, ip_int))
                 if is_ip(r.cf_ip):
                     # Cloudflare tidak bisa mem-proxy IP private
                     proxied = not r.dns_private and (s.cloudflare_proxied_default if r.dns_proxied is None else r.dns_proxied)
-                    put("cloudflare", node, r, DesiredRecord(host, r.cf_ip, proxied=proxied))
+                    put("cloudflare", node, trusted, DesiredRecord(host, r.cf_ip, proxied=proxied))
     return out
 
 

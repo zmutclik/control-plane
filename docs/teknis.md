@@ -37,6 +37,10 @@ Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ad
      - **Private** (`dns_private`): menuju IP internal VM, tanpa proxy. Traefik hanya menerima pengunjung dari
        `CP_PRIVATE_RANGES` (LAN + Tailscale), kecuali `private_restrict` dimatikan
      - **Publik** (`dns_public`): menuju IP publik VM, bisa *proxied*
+   - **DNS node** (seperti MagicDNS Tailscale, aktif bila `CP_NODE_DNS_DOMAIN` diisi): setiap node yang
+     disetujui mendapat `<nama-node>.<domain>` menuju IP internalnya, di Pi-hole dan Cloudflare (tanpa proxy). Nama
+     node diubah menjadi label DNS yang sah (huruf kecil, karakter lain menjadi `-`). Saat dinonaktifkan, record-nya
+     dihapus seperti record lama lainnya. Statusnya terlihat di halaman **DNS**
 6. **Tetap jalan saat server mati.** Traefik memakai file config terakhir yang sudah ditulis agent.
 
 ### Keamanan DNS (pola external-dns)
@@ -240,6 +244,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
 | `CP_PIHOLE_URL` / `CP_PIHOLE_PASSWORD` | kosong | Pi-hole v6 (password web atau app password) |
 | `CP_PIHOLE_DOMAINS` | kosong | Domain (beserta subdomainnya) yang boleh didaftarkan ke Pi-hole lewat label, dipisah koma. Kosong = label tidak mendaftarkan apa pun. Route yang dibuat atau diedit di server tidak dibatasi |
+| `CP_NODE_DNS_DOMAIN` | kosong | DNS node seperti MagicDNS: tiap node yang disetujui mendapat `<nama-node>.<domain>` menuju IP internalnya, di Pi-hole dan Cloudflare. Kosong = mati |
 | `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
 | `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
 
