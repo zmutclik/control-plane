@@ -283,6 +283,8 @@ def test_node_dns_like_magicdns(client, db, monkeypatch):
     monkeypatch.setattr(routes, "get_settings", lambda: Settings(node_dns_domain="node.rs.id"))
     page = client.get("/ui/dns", auth=ADMIN).text
     assert "vm-lab-1.node.rs.id" in page and "Node VM_Lab.1" in page and ">Aktif<" in page
+    # bisa diklik, di tabel DNS node dan di tabel record
+    assert page.count('href="http://vm-lab-1.node.rs.id/"') == 2
     monkeypatch.setattr(routes, "get_settings", lambda: Settings(node_dns_domain="x y"))
     assert ">Domain salah<" in client.get("/ui/dns", auth=ADMIN).text
 

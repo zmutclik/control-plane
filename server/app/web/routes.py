@@ -746,17 +746,20 @@ def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = Fal
     active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": s.cloudflare_dns_on}
     last = dns_sync.last_result
     errors = last.errors if last else []
+    node_dns = _node_dns(db)
+    # Hostname node juga bisa dibuka; bila sama dengan hostname route, alamat route yang dipakai
+    urls = {h["host"]: h["url"] for h in node_dns["hosts"] if h["url"]} | _host_urls(db)
     return templates.TemplateResponse(request, "dns.html", {
         "error": "Sync DNS lain sedang berjalan. Muat ulang halaman ini sebentar lagi." if busy
                  else "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else "",
         "failing": {p for p in active if any(e.startswith(f"[{p}]") for e in errors)},
-        "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
+        "records": records, "urls": urls, "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
         "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
         "blocked": dns_sync.blocked_hostnames(db, s) if active["pihole"] else [],
         "cf_state": _cf_state(),
         "cf_routes": _cf_routes(db),
         "last": last, "s": get_settings(),
-        "node_dns": _node_dns(db),
+        "node_dns": node_dns,
     })
 
 
@@ -764,8 +767,11 @@ def _node_dns(db: Session) -> dict:
     s = get_settings()
     domain = s.node_dns_zone
     nodes = list(db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name))) if domain else []
-    return {"domain": domain, "invalid": bool(s.node_dns_domain.strip()) and not domain,
-            "hosts": [{"node": n, "host": dns_sync.node_hostname(n, domain), "ip": n.effective_internal_ip} for n in nodes]}
+    hosts = [{"node": n, "host": dns_sync.node_hostname(n, domain), "ip": n.effective_internal_ip} for n in nodes]
+    for h in hosts:  # Traefik node di port HTTP-nya
+        port = h["node"].web_port(False)
+        h["url"] = f"http://{h['host']}{'' if port == 80 else f':{port}'}/" if h["host"] else ""
+    return {"domain": domain, "invalid": bool(s.node_dns_domain.strip()) and not domain, "hosts": hosts}
 
 
 @router.post("/ui/dns/sync")
