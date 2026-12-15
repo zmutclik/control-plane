@@ -4,7 +4,7 @@
 {% block content %}
 {% set pihole = s.pihole_url and s.pihole_password %}
 <div class="head"><div><h1>DNS</h1><p>Hostname route aktif didaftarkan otomatis tiap {{ s.dns_sync_interval }} detik.</p></div>
-{% if pihole or cf %}<form method="post" action="/ui/dns/sync" data-op><button class="btn primary">Sync sekarang</button></form>{% endif %}</div>
+{% if pihole or cf_state.ready %}<div class="actions"><a class="btn" href="/ui/dns/traffic">Trafik</a>{% if pihole or cf %}<form method="post" action="/ui/dns/sync" data-op><button class="btn primary">Sync sekarang</button></form>{% endif %}</div>{% endif %}</div>
 
 {% if s.dns_dry_run %}<div class="note warn"><div><b>Mode simulasi aktif.</b> Tidak ada perubahan yang diterapkan sampai <code>CP_DNS_DRY_RUN=false</code> di server.</div></div>{% endif %}
 

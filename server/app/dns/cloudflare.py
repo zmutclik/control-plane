@@ -110,6 +110,28 @@ class CloudflareProvider:
     def delete_txt(self, name: str, record_id: str) -> None:
         self._req("DELETE", f"/zones/{self.zone_for(name)}/dns_records/{record_id}")
 
+    # ---------- statistik (GraphQL Analytics, butuh izin Zone > Analytics: Read) ----------
+    def dns_analytics(self, zone_id: str, since: str, until: str, limit: int = 1000) -> tuple[int, list[tuple[str, int]]]:
+        """(total query, [(nama, jumlah)] terbanyak dulu) untuk satu zone dalam rentang waktu ISO-8601."""
+        query = """query($zone: string!, $since: Time!, $until: Time!) { viewer { zones(filter: {zoneTag: $zone}) {
+  total: dnsAnalyticsAdaptiveGroups(limit: 1, filter: {datetime_geq: $since, datetime_lt: $until}) { count }
+  names: dnsAnalyticsAdaptiveGroups(limit: %d, filter: {datetime_geq: $since, datetime_lt: $until}, orderBy: [count_DESC]) {
+    count dimensions { queryName } } } } }""" % limit
+        r = self.http.post("/graphql", json={"query": query, "variables": {
+            "zone": zone_id, "since": since, "until": until}})
+        try:
+            data = r.json()
+        except ValueError:
+            raise CloudflareError(f"GraphQL: HTTP {r.status_code}") from None
+        if data.get("errors"):
+            raise CloudflareError("; ".join(str(e.get("message", e)) for e in data["errors"])[:300])
+        zones = ((data.get("data") or {}).get("viewer") or {}).get("zones") or []
+        if not zones:
+            return 0, []
+        total = sum(int(g["count"]) for g in zones[0].get("total") or [])
+        names = [(g["dimensions"]["queryName"].lower().rstrip("."), int(g["count"])) for g in zones[0].get("names") or []]
+        return total, names
+
     def close(self) -> None:
         self.http.close()
 
