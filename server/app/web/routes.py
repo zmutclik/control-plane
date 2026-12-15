@@ -30,7 +30,7 @@ from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
 from ..traefik_version import (choices, explain, node_problem, release_info, request_update, running_version,
-                               set_target, target, traefik_container, update_state)
+                               set_target, suggested, target, traefik_container, update_state)
 from ..validate import is_hostname, is_ip
 from . import chart
 
@@ -394,8 +394,10 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
     traefik = {"version": running_version(tr) if tr else "", "target": target(), "release": release_info(db),
                "problem": node_problem(node) if node.status == "approved" and _online(node) else ("", ""),
                "container": tr.name if tr else "", "upd": update_state(node), "choices": choices(db, node),
+               "suggested": "",
                "advisories": {"patch": len((ex["patch"] or {}).get("advisories", [])),
                               "latest": len((ex["latest"] or {}).get("advisories", []))}}
+    traefik["suggested"] = suggested(traefik["choices"], traefik["version"] or traefik["target"])
     return templates.TemplateResponse(request, "node.html", {
         "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on, "traefik": traefik})
 

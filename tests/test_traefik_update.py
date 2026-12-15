@@ -316,3 +316,17 @@ def test_installer_bundle_uses_chosen_target(client, db):
     db.commit()
     text = compose()
     assert "    image: traefik:v3.8.2\n" in text and "container_name: cp-traefik" in text
+
+
+def test_choices_start_from_node_version(client, db):
+    report(client, register(client), [traefik_container("v3.7.22")])
+    store_versions(db, "v3.8.2", "v3.7.22", "v3.6.25", "v3.5.6")
+    page = client.get("/ui/nodes/1").text
+    assert '<option value="v3.8.2" selected>' in page  # versi node sudah patch terbaru: tawarkan minor berikutnya
+    assert '<option value="v3.7.22" >v3.7.22 (sekarang)' in page
+    assert 'value="v3.6.25"' not in page.split('id="tv"')[1].split("</select>")[0]  # target lebih lama: tidak ditawarkan
+    assert "v3.5.6" not in page
+    assert "Jadikan v3.7.22 target semua node" in page
+
+    store_versions(db, "v3.8.2", "v3.7.23", "v3.6.25")
+    assert '<option value="v3.7.23" selected>' in client.get("/ui/nodes/1").text  # patch di minor yang sama dulu

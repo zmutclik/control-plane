@@ -129,15 +129,26 @@ def agent_order(node: Node) -> dict:
 
 
 def choices(db: Session, node: Node | None = None) -> list[str]:
-    """Versi yang bisa dipilih: target, rilis terbaru tiap minor di major yang sama atau lebih baru, dan versi node."""
+    """Versi yang bisa dipilih untuk node: versinya sekarang (atau target bila tidak diketahui), target, dan rilis
+    terbaru tiap minor yang tidak lebih lama dari itu. Versi yang lebih lama tidak ditawarkan."""
     data = json.loads(app_settings.get(db, _RELEASE) or "{}")
-    cur = parse(target())
-    found = {v for s in data.get("versions", []) if (v := parse(s))}
-    if cur:
-        found = {v for v in found if v[0] >= cur[0]} | {cur}
-    if node is not None and (c := traefik_container(node)) and (v := parse(running_version(c))):
-        found.add(v)
+    goal = parse(target())
+    c = traefik_container(node) if node is not None else None
+    base = (parse(running_version(c)) if c else None) or goal
+    found = {v for s in data.get("versions", []) if (v := parse(s))} | ({goal} if goal else set())
+    if base:
+        found = {v for v in found if v >= base} | {base}
     return [fmt(v) for v in sorted(found, reverse=True)]
+
+
+def suggested(options: list[str], current: str) -> str:
+    """Pilihan awal: patch terbaru di minor node ini bila ada, selain itu versi terbaru, atau versi sekarang."""
+    cur, vs = parse(current), [v for s in options if (v := parse(s))]
+    if not cur:
+        return options[0] if options else ""
+    newer = [v for v in vs if v > cur]
+    same = [v for v in newer if v[:2] == cur[:2]]
+    return fmt(max(same or newer)) if newer else fmt(cur)
 
 
 def node_problem(node: Node) -> tuple[str, str]:
