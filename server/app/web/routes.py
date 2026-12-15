@@ -29,7 +29,8 @@ from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, u
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
-from ..traefik_version import node_problem, release_info, running_version, target, traefik_container
+from ..traefik_version import (choices, explain, node_problem, release_info, request_update, running_version,
+                               set_target, target, traefik_container, update_state)
 from ..validate import is_hostname, is_ip
 from . import chart
 
@@ -175,6 +176,10 @@ _OK = {
     "dns-moved": "Hostname dipindahkan. DNS menyusul dalam beberapa detik.",
     "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, kirim lagi lewat menu Sertifikat.",
     "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
+    "traefik": "Permintaan update dikirim. Agent memasangnya dalam beberapa detik sampai 1 menit; Traefik mati "
+               "sebentar saat container diganti, dan kembali ke versi lama bila versi baru tidak jalan.",
+    "traefik-target": "Target Traefik diganti. Installer untuk VM baru dan pemasangan ulang ikut memakai versi ini.",
+    "traefik-cancel": "Permintaan update dibatalkan.",
 }
 
 
@@ -195,7 +200,9 @@ templates.env.filters["angka"] = chart.angka
 # Nama perubahan di Riwayat, dipakai juga ringkasan di Dashboard
 AUDIT_NAMES = {
     "login.failed": "Login gagal", "node.register": "Node mendaftar", "node.reregister": "Node mendaftar ulang",
-    "node.update": "Pengaturan node diubah", "node.delete": "Node dihapus", "config.changed": "Config Traefik berubah",
+    "node.update": "Pengaturan node diubah", "traefik.update": "Update Traefik diminta",
+    "traefik.target": "Target Traefik diganti", "traefik.cancel": "Update Traefik dibatalkan",
+    "node.delete": "Node dihapus", "config.changed": "Config Traefik berubah",
     "route.create": "Route dibuat", "route.update": "Route diubah", "route.deleted": "Route dihapus",
     "route.disabled": "Route dinonaktifkan", "route.reset": "Route dikembalikan ke label",
     "middleware.put": "Middleware disimpan", "middleware.delete": "Middleware dihapus",
@@ -298,8 +305,8 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
     # Kuncinya memuat versi, jadi setiap rilis dikabarkan sekali. Setelah target dinaikkan, hilang tanpa kabar
     if patch := release_info(db)["patch"]:
         item("warn", "Traefik", f"Traefik {patch} sudah rilis.",
-             f"Target sekarang {target()}. Biasanya berisi perbaikan keamanan. Naikkan tag image di "
-             "deploy/node/docker-compose.yml, lalu jalankan ulang installer di satu node dulu.", "", "",
+             f"Target sekarang {target()}. Biasanya berisi perbaikan keamanan. Update satu node dulu lewat tab "
+             "Pengaturan di halaman node, lalu jadikan target dan lanjutkan ke node lain.", "", "",
              key=f"traefik-patch:{patch}", subject=f"traefik-target:{target()}")
     # Sertifikat
     out += cert_issues(db)
@@ -384,8 +391,12 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
     import yaml
     cfg = yaml.safe_dump(redact_config(node_config(db, node)), sort_keys=False, allow_unicode=True)
     tr = traefik_container(node)
+    ex = explain(db)
     traefik = {"version": running_version(tr) if tr else "", "target": target(), "release": release_info(db),
-               "problem": node_problem(node) if node.status == "approved" and _online(node) else ("", "")}
+               "problem": node_problem(node) if node.status == "approved" and _online(node) else ("", ""),
+               "container": tr.name if tr else "", "upd": update_state(node), "choices": choices(db, node),
+               "advisories": {"patch": len((ex["patch"] or {}).get("advisories", [])),
+                              "latest": len((ex["latest"] or {}).get("advisories", []))}}
     return templates.TemplateResponse(request, "node.html", {
         "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on, "traefik": traefik})
 
@@ -408,6 +419,40 @@ def node_update(
     refresh_node_config(db, node, user)
     db.commit()
     return _back(f"/ui/nodes/{node_id}?ok=node")
+
+
+@router.post("/ui/nodes/{node_id}/traefik")
+def node_traefik(
+    node_id: int, version: str = Form(""), make_target: bool = Form(False), action: str = Form("update"),
+    db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    """Update Traefik di node ini lewat agent, dan bila dicentang jadikan versinya target semua node."""
+    node = db.get(Node, node_id)
+    if node is None or action not in {"update", "target", "cancel"}:
+        raise HTTPException(400)
+    back = f"/ui/nodes/{node_id}"
+    if action == "cancel":
+        node.traefik_request = ""
+        audit(db, user, "traefik.cancel", node.name)
+        db.commit()
+        return _back(f"{back}?ok=traefik-cancel#setelan")
+    if version not in choices(db, node):
+        return _back(f"{back}?error=" + quote("Pilih versi dari daftar.") + "#setelan")
+    if make_target or action == "target":
+        old = target()
+        set_target(db, version)
+        audit(db, user, "traefik.target", f"{old} -> {version}")
+    if action == "update":
+        if node.status != "approved":
+            return _back(f"{back}?error=" + quote("Node belum disetujui.") + "#setelan")
+        tr = traefik_container(node)
+        if tr is None or tr.name != "cp-traefik":
+            return _back(f"{back}?error=" + quote("Container cp-traefik dari installer tidak ada di node ini, "
+                                                  "jadi agent tidak bisa memperbaruinya.") + "#setelan")
+        request_update(node, version, user)
+        audit(db, user, "traefik.update", f"{node.name}: {running_version(tr) or '?'} -> {version}")
+    db.commit()
+    return _back(f"{back}?ok={'traefik' if action == 'update' else 'traefik-target'}#setelan")
 
 
 @router.post("/ui/nodes/{node_id}/claim")

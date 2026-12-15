@@ -214,7 +214,7 @@ def conditions(db: Session) -> list[dict]:
         out.append({
             "level": "warn", "area": "Traefik", "title": f"Traefik {latest} sudah rilis.", "when": None, "ok": "",
             "text": f"Target sekarang {target()}. Baca catatan migrasinya sebelum pindah versi minor atau major, "
-                    "lalu coba di satu node dulu.",
+                    "lalu coba di satu node dulu lewat tab Pengaturan di halaman node.",
             "key": f"traefik-minor:{latest.rsplit('.', 1)[0]}", "subject": f"traefik-target:{target()}",
             "notes": minor_notes(ex["latest"]) if ex["latest"] else ""})
     return out

@@ -182,8 +182,9 @@ Node muncul otomatis di dashboard server.
 
 ### Versi Traefik
 
-Tag image di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`) adalah versi target. Selalu tulis versi lengkap,
-supaya semua node menjalankan versi yang sama. Server membaca versi Traefik yang jalan di tiap node dari laporan agent:
+Target bawaan adalah tag image di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`). Selalu tulis versi lengkap,
+supaya semua node menjalankan versi yang sama. Admin bisa mengganti target di halaman node; installer lalu membagikan
+compose dengan tag itu. Server membaca versi Traefik yang jalan di tiap node dari laporan agent:
 
 - Node yang versinya berbeda, atau yang Traefik-nya tidak jalan, muncul di Dashboard dan dikabarkan lewat Telegram.
 - Sekali sehari server mengecek rilis Traefik di GitHub (`CP_TRAEFIK_RELEASE_CHECK`). Patch baru di minor yang sama
@@ -197,9 +198,29 @@ supaya semua node menjalankan versi yang sama. Server membaca versi Traefik yang
   Judul advisory diambil paling banyak 30 per cek karena batas permintaan GitHub; sisanya menyusul pada cek berikutnya.
   Perintah `/traefik` menampilkan penjelasan yang sama kapan saja.
 
-Traefik tidak pernah diperbarui otomatis, karena versi yang rusak akan mematikan semua route sekaligus. Untuk update,
-naikkan tag di compose node, deploy ulang server, lalu jalankan ulang installer di satu node dulu. Bila route di node
-itu baik, lanjutkan ke node lain. Sebelum pindah minor atau major, baca catatan migrasi Traefik.
+Traefik tidak pernah diperbarui otomatis, karena versi yang rusak akan mematikan semua route sekaligus. Update dilakukan
+admin per node, di tab **Pengaturan** halaman node, panel **Traefik**:
+
+1. Pilih versi (rilis terbaru tiap minor dari GitHub), lalu **Update Traefik node ini**. Sebelum pindah minor atau major,
+   baca panduan migrasinya (`/traefik` di Telegram menampilkan link-nya).
+2. Agent di node itu menarik image `traefik:vX.Y.Z`, lalu membuat ulang container `cp-traefik` dengan setelan yang sama
+   (command, volume, network, label compose). Traefik mati beberapa detik selama container diganti.
+3. Container baru harus tetap jalan dan port HTTP/HTTPS-nya menjawab selama 5 detik (paling lama ditunggu 45 detik).
+   Bila tidak, agent memasang container lama lagi dan melaporkan alasannya beserta log terakhir. Kegagalan itu muncul di
+   Dashboard dan Telegram sampai permintaannya dibatalkan atau update berikutnya berhasil.
+4. Bila route di node itu baik, klik **Jadikan vX.Y.Z target semua node** (atau centang **Jadikan juga target** saat
+   update). Node lain lalu ditandai berbeda, dan bisa diperbarui dengan cara yang sama.
+
+Batasan:
+
+- Agent hanya menerima image resmi `traefik:vX.Y.Z`, jadi server tidak bisa menyuruhnya menjalankan image lain.
+- Hanya container `cp-traefik` dari installer yang bisa diperbarui. Agent versi lama belum punya fitur ini; jalankan
+  ulang installer sekali di VM itu.
+- File `docker-compose.yml` di VM tidak ikut diubah. `docker compose up -d` biasa tidak mengganggu, karena label compose
+  ikut disalin ke container baru, tetapi `--force-recreate` atau mengubah file itu akan memasang lagi versi yang tertulis
+  di sana. Untuk memasang ulang, jalankan ulang installer saja: compose yang dibagikannya sudah memakai target terbaru.
+- Bila agent mati di tengah update, saat jalan lagi ia menyelesaikan atau membatalkan update itu, dan permintaannya
+  tidak diulang.
 
 ## Login
 
@@ -352,14 +373,14 @@ server/app/
   telegram.py      bot Telegram (status, node, peringatan, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru
   traefik.py       builder dynamic config per node
-  traefik_version.py versi Traefik: target dari compose node, versi tiap node, cek rilis GitHub
+  traefik_version.py versi Traefik: target, versi tiap node, cek rilis GitHub, permintaan update
   inventory.py     terima laporan agent, sinkron route label
   route_ops.py     create/edit/delete route (dipakai API & UI)
   api/agent.py     register / report / config / wait (long-poll)
   api/admin.py     Admin API
   dns/             cloudflare.py, pihole.py, sync.py (rekonsiliasi)
   web/             Web UI (Jinja2 + static/app.css, app.js; tanpa build frontend)
-agent/cp_agent/    agent (docker collector, sync loop, penulis file Traefik)
+agent/cp_agent/    agent (docker collector, sync loop, penulis file Traefik, update Traefik)
 deploy/            compose untuk lab, server, node
 tests/             pytest (unit + end-to-end agent ↔ server)
 ```

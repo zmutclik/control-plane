@@ -1,13 +1,15 @@
-"""Versi Traefik: target di compose node, versi yang jalan di tiap node, dan rilis terbaru di GitHub.
+"""Versi Traefik: target, versi yang jalan di tiap node, rilis terbaru di GitHub, dan update dari UI.
 
-Server tidak pernah memperbarui Traefik sendiri. Untuk update, naikkan tag image di deploy/node/docker-compose.yml,
-lalu jalankan ulang installer di satu node dulu, baru node lain.
+Target bawaan adalah tag image di deploy/node/docker-compose.yml. Admin bisa menggantinya di halaman node; installer
+lalu membagikan compose dengan tag itu. Server tidak pernah memperbarui Traefik sendiri: admin meminta update per node,
+dan agent di node itu membuat ulang container Traefik (lihat agent/cp_agent/traefik_update.py).
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+import secrets
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -18,6 +20,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from . import app_settings
+from .db import SessionLocal
 from .models import Container, Node, utcnow
 
 log = logging.getLogger(__name__)
@@ -25,6 +28,7 @@ COMPOSE = Path(__file__).resolve().parents[2] / "deploy" / "node" / "docker-comp
 RELEASES_URL = "https://api.github.com/repos/traefik/traefik/releases?per_page=100"
 ADVISORY_URL = "https://api.github.com/repos/traefik/traefik/security-advisories/"
 _RELEASE = "traefik_release"
+TARGET = "traefik_target"  # target pilihan admin; kosong = tag di compose node
 _EVERY = timedelta(days=1)
 _RETRY = 3600  # detik, jeda setelah cek rilis gagal
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
@@ -44,9 +48,26 @@ def fmt(v: Version) -> str:
     return "v%d.%d.%d" % v
 
 
-@lru_cache
 def target() -> str:
-    """Versi yang dipasang installer, dibaca dari tag image di compose node. Kosong bila bukan versi lengkap."""
+    """Versi yang dipasang installer dan dituju semua node: pilihan admin, atau tag image di compose node."""
+    with SessionLocal() as db:
+        chosen = parse(app_settings.get(db, TARGET))
+    return fmt(chosen) if chosen else compose_target()
+
+
+def set_target(db: Session, version: str) -> None:
+    v = parse(version)
+    app_settings.put(db, TARGET, "" if not v or fmt(v) == compose_target() else fmt(v))
+
+
+def compose_tag(text: str, version: str) -> str:
+    """Compose node dengan tag image Traefik diganti `version`."""
+    return re.sub(r"^(\s*image:\s*traefik:)[^\s#]+", lambda m: m[1] + version, text, count=1, flags=re.M)
+
+
+@lru_cache
+def compose_target() -> str:
+    """Tag image Traefik di compose node. Kosong bila bukan versi lengkap."""
     try:
         text = COMPOSE.read_text()
     except OSError:
@@ -76,16 +97,64 @@ def running_version(c: Container) -> str:
     return fmt(v) if v else raw
 
 
+def request_update(node: Node, version: str, user: str) -> None:
+    """Minta agent node ini memasang Traefik `version`. Setiap permintaan punya id baru, jadi bisa diulang."""
+    node.traefik_request = json.dumps({"version": version, "id": secrets.token_hex(6), "by": user[:40],
+                                       "at": utcnow().isoformat(timespec="seconds")})
+
+
+def update_state(node: Node) -> dict:
+    """Permintaan update terakhir dan hasilnya menurut agent.
+
+    state: "" (tidak ada permintaan), "waiting" (agent belum melapor hasilnya), "ok", atau "failed".
+    supported: agent sudah bisa update Traefik (agent lama perlu installer dijalankan ulang sekali).
+    """
+    try:
+        req = json.loads(node.traefik_request or "{}")
+    except ValueError:
+        req = {}
+    host = node.host_info or {}
+    res = host.get("traefik_update") if isinstance(host.get("traefik_update"), dict) else {}
+    done = bool(req) and res.get("request") == req.get("id") and res.get("state") in ("ok", "failed")
+    return {"request": req, "result": res if done else {},
+            "state": "" if not req else res["state"] if done else "waiting",
+            "supported": "traefik-update" in (host.get("features") or [])}
+
+
+def agent_order(node: Node) -> dict:
+    """Bagian jawaban laporan untuk agent: image yang diminta dan id permintaannya. Kosong bila tidak ada."""
+    req = update_state(node)["request"]
+    v = parse(str(req.get("version", "")))
+    return {"image": f"traefik:{fmt(v)}", "request": str(req.get("id", ""))} if v and req.get("id") else {}
+
+
+def choices(db: Session, node: Node | None = None) -> list[str]:
+    """Versi yang bisa dipilih: target, rilis terbaru tiap minor di major yang sama atau lebih baru, dan versi node."""
+    data = json.loads(app_settings.get(db, _RELEASE) or "{}")
+    cur = parse(target())
+    found = {v for s in data.get("versions", []) if (v := parse(s))}
+    if cur:
+        found = {v for v in found if v[0] >= cur[0]} | {cur}
+    if node is not None and (c := traefik_container(node)) and (v := parse(running_version(c))):
+        found.add(v)
+    return [fmt(v) for v in sorted(found, reverse=True)]
+
+
 def node_problem(node: Node) -> tuple[str, str]:
     """(level, masalah) Traefik di node ini. Level kosong = baik, atau container Traefik tidak terlihat."""
     c = traefik_container(node)
     if c is None:
         return "", ""
+    up = update_state(node)
+    if up["state"] == "failed" and running_version(c) != up["request"].get("version"):
+        res = up["result"]
+        return "bad", (f"gagal diperbarui ke {up['request'].get('version')}, tetap {running_version(c) or '?'}: "
+                       f"{res.get('error') or 'tanpa keterangan'}")
     if c.state != "running":
         return "bad", f"tidak jalan (status {c.state or 'tidak diketahui'}). Periksa di VM dengan docker logs {c.name}."
     want, have = target(), running_version(c)
     if want and have != want:
-        return "warn", f"versi {have or 'tidak diketahui'}, target {want}. Jalankan ulang installer di VM ini."
+        return "warn", f"versi {have or 'tidak diketahui'}, target {want}. Update lewat tab Pengaturan di halaman node."
     return "", ""
 
 

@@ -13,6 +13,7 @@ from ..models import Node
 from ..schemas import ConfigOut, RegisterIn, RegisterOut, ReportIn, ReportOut
 from ..security import hash_token, new_token, require_enroll_token, require_node
 from ..traefik import config_hash
+from ..traefik_version import agent_order
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
@@ -45,7 +46,9 @@ def report(body: ReportIn, node: Node = Depends(require_node), db: Session = Dep
     """Laporan berkala: info host + seluruh container. Mengembalikan hash config terbaru."""
     apply_report(db, node, body.model_dump())
     db.commit()
-    return ReportOut(status=node.status, config_hash=node.config_hash if node.status == "approved" else "")
+    ok = node.status == "approved"
+    return ReportOut(status=node.status, config_hash=node.config_hash if ok else "",
+                     traefik=agent_order(node) if ok else {})
 
 
 @router.get("/config", response_model=ConfigOut)

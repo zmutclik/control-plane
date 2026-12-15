@@ -50,7 +50,7 @@ def test_old_or_stopped_traefik_is_flagged(client):
     report(client, register(client, "vm-a"), [traefik("v3.6", label=False)])
     report(client, register(client, "vm-b"), [traefik(state="exited")])
     page = client.get("/").text
-    assert "Traefik versi v3.6, target v3.6.25. Jalankan ulang installer" in page
+    assert "Traefik versi v3.6, target v3.6.25. Update lewat tab Pengaturan" in page
     assert "Traefik tidak jalan (status exited)" in page
     assert "versi v3.6, target" in client.get("/ui/nodes/1").text
 

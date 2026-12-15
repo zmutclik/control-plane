@@ -11,12 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 
 from .security import require_enroll_token
+from .traefik_version import compose_tag, target
 
 router = APIRouter(include_in_schema=False)
 
 # Susunannya sama di repo dan di image: <root>/server/app, <root>/agent, <root>/deploy/node
 ROOT = Path(__file__).resolve().parents[2]
-BUNDLE = ("agent/Dockerfile", "agent/requirements.txt", "agent/cp_agent", "deploy/node/docker-compose.yml")
+COMPOSE = "deploy/node/docker-compose.yml"
+BUNDLE = ("agent/Dockerfile", "agent/requirements.txt", "agent/cp_agent", COMPOSE)
 
 
 def public_url(request: Request) -> str:
@@ -50,5 +52,11 @@ def node_bundle():
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for name in BUNDLE:
-            tar.add(ROOT / name, arcname=name, filter=_clean)
+            if name == COMPOSE:  # tag Traefik mengikuti target yang dipilih admin
+                data = compose_tag((ROOT / name).read_text(), target()).encode()
+                info = _clean(tar.gettarinfo(ROOT / name, arcname=name))
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            else:
+                tar.add(ROOT / name, arcname=name, filter=_clean)
     return Response(buf.getvalue(), media_type="application/gzip", headers={"Cache-Control": "no-store"})

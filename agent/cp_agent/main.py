@@ -6,9 +6,11 @@ Berjalan di setiap VM (bersama Traefik). Tugasnya:
      dan seketika saat ada event docker (start/stop/destroy).
   3. Mengambil dynamic config Traefik dari server dan menulisnya ke file provider Traefik
      (ditulis atomik). Bila server mati, file terakhir tetap dipakai Traefik.
+  4. Memperbarui container Traefik bila admin memintanya di server (lihat traefik_update).
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import signal
@@ -24,6 +26,7 @@ import yaml
 
 from . import __version__
 from .collector import collect_containers, host_info
+from .traefik_update import TraefikUpdater, UpdateError
 
 log = logging.getLogger("cp-agent")
 
@@ -58,6 +61,8 @@ class Agent:
         self.stop = threading.Event()
         self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
         self._public_ip_cache: tuple[float, str] = (0.0, "")
+        self.updater = TraefikUpdater(docker_client, (cfg.http_port, cfg.https_port)) \
+            if hasattr(docker_client, "api") else None
 
     # ---------- state lokal ----------
     @property
@@ -67,6 +72,16 @@ class Agent:
     @property
     def _hash_file(self) -> Path:
         return self.cfg.state_dir / "applied-hash"
+
+    @property
+    def _update_file(self) -> Path:
+        return self.cfg.state_dir / "traefik-update.json"
+
+    def _update_result(self) -> dict:
+        try:
+            return json.loads(self._read(self._update_file) or "{}")
+        except ValueError:
+            return {}
 
     def _applied_hash(self) -> str:
         # File config hilang (mis. volume diganti) -> anggap belum diterapkan supaya ditulis ulang
@@ -136,7 +151,8 @@ class Agent:
             "public_ip": self.detect_public_ip(),
             "docker_network": self.cfg.docker_network,
             "applied_hash": self._applied_hash(),
-            "host": {**host_info(self.docker), "http_port": self.cfg.http_port, "https_port": self.cfg.https_port},
+            "host": {**host_info(self.docker), "http_port": self.cfg.http_port, "https_port": self.cfg.https_port,
+                     "features": ["traefik-update"], "traefik_update": self._update_result()},
             "containers": collect_containers(self.docker),
         }
 
@@ -158,6 +174,29 @@ class Agent:
         if data["config_hash"] != report["applied_hash"]:
             self.apply_config()
             self.wake.set()  # lapor ulang segera supaya server tahu config sudah diterapkan
+        self.maybe_update_traefik(data.get("traefik") or {})
+
+    def maybe_update_traefik(self, want: dict) -> None:
+        """Jalankan permintaan update Traefik dari server, sekali per permintaan, juga bila gagal."""
+        request, image = str(want.get("request") or ""), str(want.get("image") or "")
+        if not request or not image or self.updater is None or self._update_result().get("request") == request:
+            return
+        result = {"request": request, "image": image, "from": "", "state": "failed", "error": "",
+                  "at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())}
+        # Dicatat dulu: bila agent mati di tengah jalan, permintaan ini tidak diulang terus
+        self._update_file.write_text(json.dumps(result | {"error": "agent berhenti di tengah update"}))
+        try:
+            result["from"] = self.updater.current()
+            self.updater.update(image)
+            result["state"] = "ok"
+        except UpdateError as e:
+            result["error"] = str(e)
+        except Exception as e:
+            result["error"] = f"{type(e).__name__}: {e}"[:300]
+            log.exception("update Traefik gagal")
+        result["at"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        self._update_file.write_text(json.dumps(result))
+        self.wake.set()
 
     def apply_config(self) -> None:
         r = self.http.get("/api/agent/config", headers=self._auth())
@@ -210,6 +249,11 @@ class Agent:
 
     def run(self) -> None:
         log.info("cp-agent %s -> %s (node=%s)", __version__, self.cfg.server_url, self.cfg.node_name)
+        if self.updater is not None:
+            try:
+                self.updater.recover()
+            except Exception as e:
+                log.error("pemulihan update Traefik gagal: %s", e)
         threading.Thread(target=self.watch_docker_events, daemon=True, name="docker-events").start()
         threading.Thread(target=self.watch_server, daemon=True, name="server-watch").start()
         backoff = 1

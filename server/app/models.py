@@ -42,6 +42,8 @@ class Node(Base):
     agent_version: Mapped[str] = mapped_column(String(50), default="")
     config_hash: Mapped[str] = mapped_column(String(64), default="")
     config_applied_hash: Mapped[str] = mapped_column(String(64), default="")
+    # Permintaan update Traefik dari admin (JSON: version, id, by, at), diambil agent lewat jawaban laporannya
+    traefik_request: Mapped[str] = mapped_column(String(255), default="", server_default="")
     last_seen: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

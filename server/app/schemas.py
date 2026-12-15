@@ -76,6 +76,8 @@ class ReportIn(BaseModel):
 class ReportOut(BaseModel):
     status: str
     config_hash: str
+    traefik: dict[str, str] = Field(default_factory=dict,
+                                    description="Update Traefik yang diminta admin: image, request")
 
 
 class ConfigOut(BaseModel):
