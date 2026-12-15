@@ -31,12 +31,47 @@ from ..traefik import is_unsafe, redact_config, resolve_target
 from ..validate import is_hostname
 
 # Operator boleh melihat semua halaman dan mengelola route; endpoint lain meminta require_admin
-router = APIRouter(dependencies=[Depends(require_login)], include_in_schema=False)
+def _request_db(request: Request, db: Session = Depends(get_db)) -> None:
+    """Sesi request ini dipakai juga oleh badge menu; membuka sesi kedua bisa menghabiskan pool."""
+    request.state.db = db
+
+
+router = APIRouter(dependencies=[Depends(require_login), Depends(_request_db)], include_in_schema=False)
 templates = Jinja2Templates(
     directory=str(Path(__file__).parent / "templates"),
-    context_processors=[lambda request: {"ok_message": _OK.get(request.query_params.get("ok", "")),
-                                        "user": getattr(request.state, "user", None)}],
+    context_processors=[lambda request: _base_context(request)],
 )
+
+
+def _base_context(request: Request) -> dict:
+    user = getattr(request.state, "user", None)
+    ctx = {"ok_message": _OK.get(request.query_params.get("ok", "")), "user": user, "badges": {}}
+    if user and (db := getattr(request.state, "db", None)):
+        ctx["badges"] = {"certs": cert_attention(db)}
+    return ctx
+
+
+def cert_attention(db: Session) -> dict[str, int]:
+    """Hitungan untuk badge menu Sertifikat.
+
+    problem: sertifikat kedaluwarsa atau hampir (lihat _expiring), CA bundle belum ada, perpanjangan atau
+    permintaan Let's Encrypt gagal. unsent: sertifikat yang cocok dengan route HTTPS di node yang belum dikirimi
+    sertifikat apa pun untuk hostname itu.
+    """
+    certs = list(db.scalars(select(Certificate)))
+    orders = list(db.scalars(select(AcmeOrder)))
+    auto = {o.certificate_id: o for o in orders if o.certificate_id}
+    problem = sum(1 for o in orders if o.certificate_id is None and o.status == "error")
+    problem += sum(1 for c in certs if days_left(c) < (14 if c.id in auto else 30) or not c.chain_complete
+                   or (c.id in auto and auto[c.id].status == "error"))
+    unsent: set[int] = set()
+    if certs:
+        for r in db.scalars(select(Route).where(Route.enabled, Route.tls)):
+            on_node = [c for c in certs if r.node in c.nodes]
+            for h in hosts_from_rule(r.rule):
+                if not best_certificate(on_node, h) and (c := best_certificate(certs, h)):
+                    unsent.add(c.id)
+    return {"problem": problem, "unsent": len(unsent)}
 
 
 def _online(node: Node) -> bool:

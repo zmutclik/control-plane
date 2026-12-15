@@ -1,10 +1,12 @@
 """Teks UI yang harus sesuai dengan keadaan sebenarnya."""
 from datetime import timedelta
 
+from sqlalchemy import select
+
 from app.config import get_settings
 from app.db import SessionLocal
 from app.dns import sync as dns_sync
-from app.models import Certificate, utcnow
+from app.models import AcmeOrder, Certificate, Node, Route, utcnow
 from conftest import ADMIN, container, register, report
 
 
@@ -61,3 +63,31 @@ def test_pages_render(client):
     for url in ("/", "/ui/add-node", f"/ui/nodes/{nid}", "/ui/dns", "/ui/certificates", "/ui/certificates/new",
                 "/ui/certificates/cloudflare", "/ui/certificates/letsencrypt", "/ui/backup", "/ui/audit"):
         assert client.get(url, auth=ADMIN).status_code == 200, url
+
+
+def _badges(client):
+    nav = client.get("/ui/audit", auth=ADMIN).text.split("</nav>")[0]
+    return "bermasalah</span>" in nav, "belum dikirim ke node</span>" in nav
+
+
+def test_certificate_menu_badges(client):
+    _node(client)
+    assert _badges(client) == (False, False)
+    with SessionLocal() as db:
+        db.query(Route).update({"tls": True})
+        c = Certificate(name="wild", cert_pem="x", key_pem="x", domains=["*.rs.local"], issuer="CA", fingerprint="f",
+                        not_before=utcnow() - timedelta(days=1), not_after=utcnow() + timedelta(days=300),
+                        chain_complete=True)
+        db.add(c)
+        db.commit()
+        assert _badges(client) == (False, True)  # route a.rs.local belum punya sertifikat di node-nya
+        c.nodes = list(db.scalars(select(Node)))
+        db.commit()
+        assert _badges(client) == (False, False)
+        c.not_after = utcnow() - timedelta(days=1)
+        db.commit()
+        assert _badges(client) == (True, False)
+        c.not_after = utcnow() + timedelta(days=300)
+        db.add(AcmeOrder(domains=["b.rs.local"], status="error", last_error="gagal"))
+        db.commit()
+        assert _badges(client) == (True, False)

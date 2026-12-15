@@ -27,6 +27,10 @@ code,pre{font-family:var(--mono);font-size:13px}code{overflow-wrap:anywhere}
 .top nav{display:flex;gap:4px;align-self:stretch;flex:1;min-width:0;overflow-x:auto}
 .top nav a{display:flex;align-items:center;padding:0 12px;color:var(--mute);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap}
 .top nav a:hover{color:var(--fg)}.top nav a[aria-current]{color:var(--fg);font-weight:600;border-color:var(--acc)}
+.badge{display:inline-block;min-width:18px;margin-left:6px;padding:0 5px;border-radius:9px;font-size:12px;font-weight:600;line-height:18px;text-align:center}
+.badge.bad{background:var(--bad-bg);color:var(--bad)}.badge.warn{background:var(--warn-bg);color:var(--warn)}
+.badge+.badge{margin-left:3px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 main{max-width:1160px;margin:0 auto;padding:28px 24px 64px;display:grid;gap:20px}
 main>*{min-width:0}
 .head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
