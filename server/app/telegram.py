@@ -22,7 +22,7 @@ from .config import Settings
 from .dns import sync as dns_sync
 from .inventory import audit
 from .models import AcmeOrder, Certificate, Node, utcnow
-from .traefik_version import SEVERITY, explain, node_problem, release_info, running_version, target, traefik_container
+from .traefik_version import SEVERITY, baseline, explain, node_versions, release_info, running_version, traefik_container
 
 log = logging.getLogger(__name__)
 _LAST_BACKUP = "telegram_last_backup"
@@ -83,10 +83,13 @@ def status_text(db: Session) -> str:
 
 
 def traefik_text(db: Session, nodes: list[Node]) -> str:
-    rel = release_info(db)
-    off = [f"{n.name} ({running_version(c) if c.state == 'running' else 'tidak jalan'})"
-           for n in nodes if node_problem(n)[0] and (c := traefik_container(n))]
-    out = f"Traefik: target {target() or 'tidak diketahui'}, " + (f"berbeda: {', '.join(off)}" if off else "semua node sesuai")
+    """Mis. "Traefik: v3.7.22 (vm-a); v3.6.25 (vm-b, vm-c); rilis baru: v3.8.2"."""
+    rel, groups = release_info(db), {}
+    for n in nodes:
+        if c := traefik_container(n):
+            groups.setdefault(running_version(c) or "?" if c.state == "running" else "tidak jalan", []).append(n.name)
+    out = "Traefik: " + ("; ".join(f"{v} ({', '.join(ns)})" for v, ns in sorted(groups.items(), reverse=True))
+                         or "tidak terlihat")
     if newer := [v for v in (rel["patch"], rel["latest"]) if v]:
         out += f"; rilis baru: {', '.join(newer)}"
     return out
@@ -148,7 +151,7 @@ def patch_notes(p: dict) -> str:
 
 
 def minor_notes(m: dict) -> str:
-    """Pindah minor/major: dukungan minor target, celah yang belum ditutup di sana, dan fitur baru."""
+    """Pindah minor/major: dukungan minor baseline, celah yang belum ditutup di sana, dan fitur baru."""
     def build(limit: int) -> list[str]:
         out = ["<b>Kenapa update:</b>"]
         if m["since"] and m["releases_since"] >= 3:
@@ -170,10 +173,12 @@ def minor_notes(m: dict) -> str:
 def traefik_notes_text(db: Session) -> str:
     """Jawaban /traefik."""
     info, ex = release_info(db), explain(db)
-    head = f"Traefik target {target() or 'tidak diketahui'}"
+    running = node_versions(db)
+    head = "Traefik di node: " + ("; ".join(f"{v} ({', '.join(ns)})" for v, ns in sorted(running.items(), reverse=True))
+                                  or "belum ada")
     if info["checked"] is None:
         return f"{head}. Rilis di GitHub belum pernah dicek (CP_TRAEFIK_RELEASE_CHECK)."
-    out = [escape(head) + f", cek rilis {_ago(info['checked'])}."]
+    out = [escape(head) + f". Cek rilis {_ago(info['checked'])}, dibandingkan dengan versi tertua {ex['base']}."]
     if ex["patch"]:
         out.append(f"\n⚠️ <b>Patch {ex['patch']['version']}</b>\n" + patch_notes(ex["patch"]))
     if ex["latest"]:
@@ -213,9 +218,9 @@ def conditions(db: Session) -> list[dict]:
     if latest := release_info(db)["latest"]:
         out.append({
             "level": "warn", "area": "Traefik", "title": f"Traefik {latest} sudah rilis.", "when": None, "ok": "",
-            "text": f"Target sekarang {target()}. Baca catatan migrasinya sebelum pindah versi minor atau major, "
-                    "lalu coba di satu node dulu lewat tab Pengaturan di halaman node.",
-            "key": f"traefik-minor:{latest.rsplit('.', 1)[0]}", "subject": f"traefik-target:{target()}",
+            "text": f"Versi tertua di node {ex['base']}. Baca catatan migrasinya sebelum pindah versi minor atau "
+                    "major, lalu coba di satu node dulu lewat tab Pengaturan di halaman node.",
+            "key": f"traefik-minor:{latest.rsplit('.', 1)[0]}", "subject": f"traefik-base:{ex['base']}",
             "notes": minor_notes(ex["latest"]) if ex["latest"] else ""})
     return out
 
@@ -225,7 +230,7 @@ def alive(db: Session) -> set[str]:
     dilupakan tanpa kabar "sudah beres"."""
     from .web.routes import _online
 
-    out = {f"traefik-target:{target()}"}
+    out = {f"traefik-base:{baseline(db)}"}
     for n in db.scalars(select(Node).where(Node.status == "approved")):
         out.add(f"node:{n.id}")
         if _online(n):

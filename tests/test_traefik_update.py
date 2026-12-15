@@ -234,7 +234,7 @@ def test_admin_updates_node_from_ui(client, db, tmp_path):
     agent.sync_once()  # melapor hasilnya
     page = client.get("/ui/nodes/1").text
     assert "Update ke v3.8.2 berhasil" in page
-    assert "versi v3.8.2, lebih baru dari target v3.6.25. Bila sudah baik, naikkan tag" in client.get("/").text
+    assert "Semua baik" in client.get("/").text
     assert "Jadikan" not in page
 
     pulls = len([c for c in api.calls if c[0] == "pull"])
@@ -243,7 +243,7 @@ def test_admin_updates_node_from_ui(client, db, tmp_path):
 
     assert "Update Traefik diminta" in client.get("/ui/audit").text
     r = client.post("/ui/nodes/1/traefik", data={"version": "v3.8.2", "action": "target"})
-    assert r.status_code == 400  # target hanya dari compose node
+    assert r.status_code == 400
 
 
 def test_failed_update_is_reported_and_can_be_cancelled(client, db, tmp_path):
@@ -309,7 +309,7 @@ def test_choices_start_from_node_version(client, db):
     assert '<option value="v3.7.22" >v3.7.22 (sekarang)' in page
     assert all(f'value="{v}"' in options for v in ("v3.6.25", "v3.5.6", "v3.4.9"))  # 3 versi lama untuk downgrade
     assert "v3.3.7" not in options
-    assert "Traefik versi v3.7.22, lebih baru dari target v3.6.25. Bila sudah baik, naikkan tag" in client.get("/").text
+    assert "(target)" not in page and "Target semua node" not in page and "target v" not in client.get("/").text
 
     store_versions(db, "v3.8.2", "v3.7.23", "v3.6.25")
     assert '<option value="v3.7.23" selected>' in client.get("/ui/nodes/1").text  # patch di minor yang sama dulu

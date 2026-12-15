@@ -93,7 +93,7 @@
 </form></div></section>
 {% set up = traefik.upd %}
 <section class="panel" id="traefik">
-<div class="panel-head"><div><h2>Traefik {{ traefik.version or '' }}</h2><p>Target semua node {{ traefik.target or 'tidak diketahui' }}.</p></div>
+<div class="panel-head"><div><h2>Traefik {{ traefik.version or '' }}</h2><p>{% if traefik.release.patch %}Patch {{ traefik.release.patch }} sudah rilis.{% elif traefik.release.latest %}Terbaru {{ traefik.release.latest }}.{% elif traefik.release.checked %}Sudah versi terbaru.{% endif %}</p></div>
 {% if up.state == 'waiting' %}<span class="st warn">Menunggu agent</span>{% elif up.state == 'ok' %}<span class="st ok">Update ke {{ up.request.version }} berhasil</span>{% elif up.state == 'failed' %}<span class="st bad">Update ke {{ up.request.version }} gagal</span>{% endif %}</div>
 <div class="panel-body stack">
 {% if up.state == 'waiting' %}<p>{% if up.supported %}Ke {{ up.request.version }}. Muat ulang halaman untuk melihat hasilnya.{% else %}Agent di node ini belum bisa update Traefik. Jalankan ulang installer sekali di VM ini.{% endif %}</p>
@@ -103,7 +103,7 @@
 {% else %}
 <form method="post" action="/ui/nodes/{{ node.id }}/traefik" class="fields" data-confirm="Update Traefik di {{ node.name }}?" data-detail="Traefik mati beberapa detik. Bila versi baru tidak jalan, versi lama dipasang lagi." data-action="Update">
 <div class="field"><label for="tv">Versi</label><select id="tv" name="version" aria-describedby="tv-h">
-{% for v in traefik.choices %}<option value="{{ v }}" {{ 'selected' if v == traefik.suggested }}>{{ v }}{% if v == traefik.version %} (sekarang){% endif %}{% if v == traefik.target %} (target){% endif %}{% if traefik.version == traefik.target and v == traefik.release.patch and traefik.advisories.patch %} ({{ traefik.advisories.patch }} celah keamanan ditutup){% endif %}{% if traefik.version == traefik.target and v == traefik.release.latest and traefik.advisories.latest %} ({{ traefik.advisories.latest }} celah keamanan ditutup){% endif %}</option>
+{% for v in traefik.choices %}<option value="{{ v }}" {{ 'selected' if v == traefik.suggested }}>{{ v }}{% if v == traefik.version %} (sekarang){% endif %}{% if v == traefik.choices[0] and v != traefik.version %} (terbaru){% endif %}{% if traefik.version == traefik.base and v == traefik.release.patch and traefik.advisories.patch %} ({{ traefik.advisories.patch }} celah keamanan ditutup){% endif %}{% if traefik.version == traefik.base and v == traefik.release.latest and traefik.advisories.latest %} ({{ traefik.advisories.latest }} celah keamanan ditutup){% endif %}</option>
 {% endfor %}</select><p class="hint" id="tv-h">Isi tiap rilis: <code>/traefik</code> di Telegram.</p></div>
 <input type="hidden" name="action" value="update">
 <div class="actions"><button class="btn primary">Update Traefik node ini</button>{% if up.state in ['waiting', 'failed'] %}<button class="btn" form="traefik-cancel">Batalkan permintaan</button>{% endif %}</div>

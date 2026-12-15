@@ -1,7 +1,8 @@
-"""Versi Traefik: target, versi yang jalan di tiap node, rilis terbaru di GitHub, dan update dari UI.
+"""Versi Traefik: versi yang jalan di tiap node, rilis terbaru di GitHub, dan update dari UI.
 
-Target adalah tag image di deploy/node/docker-compose.yml. Server tidak pernah memperbarui Traefik sendiri: admin
-meminta update per node, dan agent di node itu membuat ulang container Traefik (lihat agent/cp_agent/traefik_update.py).
+Rilis baru dibandingkan dengan versi tertua yang jalan di node (baseline). Tag image di deploy/node/docker-compose.yml
+hanya dipakai installer untuk VM baru. Server tidak pernah memperbarui Traefik sendiri: admin meminta update per node,
+dan agent di node itu membuat ulang container Traefik (lihat agent/cp_agent/traefik_update.py).
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import app_settings
@@ -46,7 +48,7 @@ def fmt(v: Version) -> str:
 
 
 @lru_cache
-def target() -> str:
+def compose_version() -> str:
     """Versi yang dipasang installer, dibaca dari tag image di compose node. Kosong bila bukan versi lengkap."""
     try:
         text = COMPOSE.read_text()
@@ -55,6 +57,21 @@ def target() -> str:
     m = re.search(r"^\s*image:\s*traefik:([^\s#]+)", text, re.M)
     v = parse(m[1]) if m else None
     return fmt(v) if v else ""
+
+
+def node_versions(db: Session) -> dict[str, list[str]]:
+    """Versi Traefik yang jalan -> nama node yang disetujui, dari laporan agent."""
+    out: dict[str, list[str]] = {}
+    for n in db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)):
+        if (c := traefik_container(n)) and c.state == "running" and (v := parse(running_version(c))):
+            out.setdefault(fmt(v), []).append(n.name)
+    return out
+
+
+def baseline(db: Session) -> str:
+    """Versi tertua yang jalan di node, pembanding rilis baru. Tag di compose node bila belum ada node."""
+    found = [v for s in node_versions(db) if (v := parse(s))]
+    return fmt(min(found)) if found else compose_version()
 
 
 def _split(image: str) -> tuple[str, str]:
@@ -113,12 +130,11 @@ _OLDER = 3  # versi lebih lama yang ditawarkan, untuk downgrade
 
 def choices(db: Session, node: Node | None = None) -> list[str]:
     """Versi yang bisa dipilih untuk node: rilis terbaru tiap minor yang tidak lebih lama dari versi node sekarang
-    (atau target bila tidak diketahui), ditambah paling banyak _OLDER versi lebih lama di major yang sama."""
+    (atau baseline bila tidak diketahui), ditambah paling banyak _OLDER versi lebih lama di major yang sama."""
     data = json.loads(app_settings.get(db, _RELEASE) or "{}")
-    goal = parse(target())
     c = traefik_container(node) if node is not None else None
-    base = (parse(running_version(c)) if c else None) or goal
-    found = {v for s in data.get("versions", []) if (v := parse(s))} | ({goal} if goal else set())
+    base = (parse(running_version(c)) if c else None) or parse(baseline(db))
+    found = {v for s in data.get("versions", []) if (v := parse(s))}
     if base:
         # Hanya major yang sama: config v3 tidak jalan di v2
         older = sorted((v for v in found if v < base and v[0] == base[0]), reverse=True)[:_OLDER]
@@ -148,25 +164,19 @@ def node_problem(node: Node) -> tuple[str, str]:
                        f"{res.get('error') or 'tanpa keterangan'}")
     if c.state != "running":
         return "bad", f"tidak jalan (status {c.state or 'tidak diketahui'}). Periksa di VM dengan docker logs {c.name}."
-    want, have = target(), running_version(c)
-    if want and have != want:
-        if (h := parse(have)) and h > parse(want):  # node sudah lebih baru: yang tertinggal targetnya
-            return "warn", (f"versi {have}, lebih baru dari target {want}. Bila sudah baik, naikkan tag Traefik di "
-                            "deploy/node/docker-compose.yml.")
-        return "warn", f"versi {have or 'tidak diketahui'}, target {want}. Update lewat tab Pengaturan di halaman node."
     return "", ""
 
 
-def release_info(db: Session) -> dict:
-    """Rilis yang lebih baru dari target.
+def release_info(db: Session, version: str | None = None) -> dict:
+    """Rilis yang lebih baru dari `version` (bawaan: baseline).
 
     patch: versi patch terbaru di minor yang sama (biasanya perbaikan keamanan), latest: versi terbaru bila minor atau
-    major-nya lebih baru. Keduanya kosong bila tidak ada, cek rilis dimatikan, atau target tidak diketahui.
+    major-nya lebih baru. Keduanya kosong bila tidak ada, cek rilis dimatikan, atau versinya tidak diketahui.
     """
     data = json.loads(app_settings.get(db, _RELEASE) or "{}")
     out = {"patch": "", "latest": "", "error": data.get("error", ""),
            "checked": datetime.fromisoformat(data["checked"]) if data.get("checked") else None}
-    cur = parse(target())
+    cur = parse(baseline(db) if version is None else version)
     found = [v for s in data.get("versions", []) if (v := parse(s))]
     if cur and found:
         patch = max((v for v in found if v[:2] == cur[:2]), default=cur)
@@ -242,15 +252,16 @@ def _advisory_list(data: dict, ids: list[str]) -> list[dict]:
 
 
 def explain(db: Session) -> dict:
-    """Kenapa rilis yang lebih baru dari target perlu dipasang, dari catatan rilis yang disimpan ReleaseChecker.
+    """Kenapa rilis yang lebih baru dari baseline perlu dipasang, dari catatan rilis yang disimpan ReleaseChecker.
 
     patch: rilis di minor yang sama sampai patch terbaru, beserta advisory yang diperbaiki.
-    latest: minor/major baru: apakah minor target sudah tidak dapat rilis lagi, advisory yang diperbaiki di versi lebih
-    baru sejak rilis terakhir minor target, dan fitur baru tiap minor.
+    latest: minor/major baru: apakah minor baseline sudah tidak dapat rilis lagi, advisory yang diperbaiki di versi lebih
+    baru sejak rilis terakhir minor itu, dan fitur baru tiap minor.
     """
     data = json.loads(app_settings.get(db, _RELEASE) or "{}")
-    info, notes, cur = release_info(db), data.get("notes") or {}, parse(target())
-    out: dict = {"patch": None, "latest": None}
+    base = baseline(db)
+    info, notes, cur = release_info(db, base), data.get("notes") or {}, parse(base)
+    out: dict = {"base": base, "patch": None, "latest": None}
     if not cur:
         return out
     if info["patch"]:
@@ -335,10 +346,10 @@ class ReleaseChecker(threading.Thread):
             db.commit()
         return versions is not None
 
-    @staticmethod
-    def _notes(releases: list[dict]) -> dict[str, dict]:
-        """Catatan rilis stabil yang lebih baru dari target, sebagai penjelasan kenapa perlu update."""
-        cur = parse(target())
+    def _notes(self, releases: list[dict]) -> dict[str, dict]:
+        """Catatan rilis stabil yang lebih baru dari baseline, sebagai penjelasan kenapa perlu update."""
+        with self.session_factory() as db:
+            cur = parse(baseline(db))
         if not cur:
             return {}
         return {fmt(v): summarize(r) for r in releases

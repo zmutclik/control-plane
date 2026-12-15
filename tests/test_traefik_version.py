@@ -1,4 +1,4 @@
-"""Versi Traefik: target dari compose node, versi tiap node, cek rilis GitHub, dan pemberitahuannya."""
+"""Versi Traefik: versi tiap node, cek rilis GitHub, dan pemberitahuannya."""
 import json
 
 import httpx
@@ -7,7 +7,7 @@ from test_telegram import bot, clock, tg, wait_alerts  # noqa: F401  (fixture)
 
 from app import app_settings, traefik_version
 from app.db import SessionLocal
-from app.traefik_version import ReleaseChecker, newest_per_minor, parse, target
+from app.traefik_version import ReleaseChecker, baseline, compose_version, newest_per_minor, parse
 
 TARGET = "v3.6.25"
 
@@ -29,9 +29,17 @@ def store(db, *versions):
     db.commit()
 
 
-def test_target_is_the_pinned_compose_tag():
-    assert target() == TARGET  # deploy/node/docker-compose.yml harus memakai versi lengkap
+def test_installer_version_is_the_pinned_compose_tag():
+    assert compose_version() == TARGET  # deploy/node/docker-compose.yml harus memakai versi lengkap
     assert parse("3.6.25") == (3, 6, 25) and parse("v3.6") is None and parse("latest") is None
+
+
+def test_baseline_is_oldest_running_version(client, db):
+    assert baseline(db) == TARGET  # belum ada node: tag compose
+    report(client, register(client, "vm-a"), [traefik("v3.7.22")])
+    report(client, register(client, "vm-b"), [traefik("v3.6.20")])
+    report(client, register(client, "vm-c"), [traefik("v3.5.0", state="exited")])  # tidak jalan: tidak dihitung
+    assert baseline(db) == "v3.6.20"
 
 
 def test_newest_per_minor_skips_drafts_and_rc():
@@ -46,13 +54,12 @@ def test_matching_node_is_quiet(client):
     assert f"<h2>Traefik {TARGET}</h2>" in client.get("/ui/nodes/1").text
 
 
-def test_old_or_stopped_traefik_is_flagged(client):
-    report(client, register(client, "vm-a"), [traefik("v3.6", label=False)])
+def test_other_versions_are_quiet_stopped_traefik_is_flagged(client):
+    report(client, register(client, "vm-a"), [traefik("v3.7.22")])
     report(client, register(client, "vm-b"), [traefik(state="exited")])
     page = client.get("/").text
-    assert "Traefik versi v3.6, target v3.6.25. Update lewat tab Pengaturan" in page
+    assert "versi v3.7.22" not in page and "target v" not in page  # versi berbeda tidak dianggap masalah
     assert "Traefik tidak jalan (status exited)" in page
-    assert "versi v3.6, target" in client.get("/ui/nodes/1").text
 
 
 def test_node_without_traefik_container_is_unknown(client):
@@ -103,29 +110,25 @@ def test_telegram_reports_versions_once(client, db, bot, tg, clock):  # noqa: F8
     wait_alerts(bot, clock)
     assert len(tg.texts()) == 2  # satu pesan, ke dua chat
     msg = tg.texts()[0]
-    assert "⚠️ [Traefik] <b>vm-a</b> Traefik versi v3.6.20, target v3.6.25" in msg
-    assert "⚠️ [Traefik] <b>Traefik v3.6.26 sudah rilis.</b> Target sekarang v3.6.25" in msg
+    assert "<b>vm-a</b>" not in msg
+    assert "⚠️ [Traefik] <b>Traefik v3.6.26 sudah rilis.</b> Belum dipasang di vm-a (v3.6.20)." in msg
     assert "⚠️ [Traefik] <b>Traefik v3.8.2 sudah rilis.</b>" in msg and "v3.7.22" not in msg
 
     store(db, "v3.8.3", "v3.6.26")  # patch baru di minor yang sudah dikabarkan: diam
     wait_alerts(bot, clock)
     assert len(tg.texts()) == 2
 
-    report(client, token, [traefik("v3.6.20", state="exited")])  # peringatan menjadi masalah: dikabarkan lagi
+    report(client, token, [traefik("v3.6.20", state="exited")])
     wait_alerts(bot, clock)
     assert tg.texts()[2].startswith("🔴 [Traefik] <b>vm-a</b> Traefik tidak jalan")
-    report(client, token, [traefik("v3.6.20")])  # kembali menjadi peringatan: diam
-    wait_alerts(bot, clock)
-    assert len(tg.texts()) == 4
-
     report(client, token, [traefik()])
     wait_alerts(bot, clock)
-    assert tg.texts()[4] == "✅ [Traefik] <b>vm-a</b> Traefik-nya sudah sesuai."
+    assert tg.texts()[4] == "✅ [Traefik] <b>vm-a</b> Traefik-nya jalan lagi."
 
     bot.handle({"update_id": 1, "message": {"chat": {"id": 42}, "text": "/status"}})
     bot.handle({"update_id": 2, "message": {"chat": {"id": 42}, "text": "/node"}})
     status, node = tg.texts()[-2:]
-    assert "Traefik: target v3.6.25, semua node sesuai; rilis baru: v3.6.26, v3.8.3" in status
+    assert "Traefik: v3.6.25 (vm-a); rilis baru: v3.6.26, v3.8.3" in status
     assert "Traefik v3.6.25" in node
 
 
@@ -183,7 +186,7 @@ def test_checker_stores_notes_and_advisories_once(db):
     checker = ReleaseChecker(SessionLocal, http)
     assert checker.check()
     adv = [c for c in calls if "security-advisories" in c]
-    assert len(adv) == 4  # GHSA-9999 milik v3.6.25 (target) tidak diambil
+    assert len(adv) == 4  # GHSA-9999 milik v3.6.25 (baseline) tidak diambil
     with SessionLocal() as s:
         ex = traefik_version.explain(s)
     p, m = ex["patch"], ex["latest"]
@@ -228,7 +231,7 @@ def test_telegram_alert_and_command_explain_why(client, db, bot, tg, clock):  # 
 
     bot.handle({"update_id": 1, "message": {"chat": {"id": 42}, "text": "/traefik"}})
     reply = tg.texts()[-1]
-    assert reply.startswith("Traefik target v3.6.25, cek rilis") and "⚠️ <b>Patch v3.6.26</b>" in reply
+    assert reply.startswith("Traefik di node: v3.6.25 (vm-a). Cek rilis") and "⚠️ <b>Patch v3.6.26</b>" in reply
     assert "ℹ️ <b>Versi baru v3.8.2</b>" in reply
 
 
@@ -240,6 +243,18 @@ def test_nodes_list_shows_traefik_version(client):
     rows = client.get("/ui/nodes").text.split("<tr>")[2:]
     cell = [r.split('data-l="Traefik">')[1].split("</td>")[0] for r in rows]
     assert cell[0] == f'<span class="num">{TARGET}</span>'
-    assert cell[1] == f'<span class="num">v3.7.22<span class="sub t-warn">target {TARGET}</span></span>'
+    assert cell[1] == '<span class="num">v3.7.22</span>'
     assert "tidak jalan" in cell[2]
     assert cell[3] == '<span class="num">-</span>'
+
+
+def test_nodes_list_and_node_page_show_newer_releases(client, db):
+    report(client, register(client, "vm-a"), [traefik("v3.6.20")])
+    report(client, register(client, "vm-b"), [traefik("v3.7.22")])
+    store(db, "v3.8.2", "v3.7.22", "v3.6.25")
+    page = client.get("/ui/nodes").text
+    assert '<span class="num">v3.6.20<span class="sub t-warn">patch v3.6.25</span></span>' in page
+    assert '<span class="num">v3.7.22<span class="sub">terbaru v3.8.2</span></span>' in page
+    assert "<p>Patch v3.6.25 sudah rilis.</p>" in client.get("/ui/nodes/1").text
+    node = client.get("/ui/nodes/2").text
+    assert "<p>Terbaru v3.8.2.</p>" in node and "v3.8.2 (terbaru)" in node

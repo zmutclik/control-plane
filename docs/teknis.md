@@ -182,17 +182,19 @@ Node muncul otomatis di dashboard server.
 
 ### Versi Traefik
 
-Tag image di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`) adalah versi target. Selalu tulis versi lengkap,
-supaya semua node menjalankan versi yang sama. Server membaca versi Traefik yang jalan di tiap node dari laporan agent:
+Server membaca versi Traefik yang jalan di tiap node dari laporan agent, dan tidak menuntut semua node sama. Tag image
+di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`) hanya dipakai installer untuk VM baru; tulis versi lengkap.
 
-- Node yang versinya berbeda, atau yang Traefik-nya tidak jalan, muncul di Dashboard dan dikabarkan lewat Telegram.
-- Sekali sehari server mengecek rilis Traefik di GitHub (`CP_TRAEFIK_RELEASE_CHECK`). Patch baru di minor yang sama
-  muncul di Dashboard dan Telegram, karena biasanya berisi perbaikan keamanan. Versi minor atau major baru hanya
-  dikabarkan sekali lewat Telegram dan tampil di halaman node.
+- Daftar node dan halaman node menampilkan versi yang jalan, dan patch atau versi terbaru bila ada.
+- Traefik yang tidak jalan, atau update yang gagal, muncul di Dashboard dan dikabarkan lewat Telegram.
+- Sekali sehari server mengecek rilis Traefik di GitHub (`CP_TRAEFIK_RELEASE_CHECK`) dan membandingkannya dengan versi
+  tertua yang jalan di node. Patch baru di minor itu muncul di Dashboard dan Telegram beserta node yang belum
+  memasangnya, karena biasanya berisi perbaikan keamanan. Versi minor atau major baru hanya dikabarkan sekali lewat
+  Telegram dan tampil di halaman node.
 - Pesan Telegram untuk rilis baru memuat alasan update, diambil dari catatan rilis GitHub: celah keamanan yang
   diperbaiki (judul dan tingkat bahayanya dari advisory GitHub), perbaikan dan fitur baru, serta link panduan migrasi.
-  Untuk versi minor baru, pesan juga mengabarkan bila minor target sudah lama tidak dapat rilis, beserta celah yang
-  sudah diperbaiki di versi lebih baru tetapi tidak di minor target. Butir untuk fitur yang tidak dipakai node
+  Untuk versi minor baru, pesan juga mengabarkan bila minor versi tertua sudah lama tidak dapat rilis, beserta celah
+  yang sudah diperbaiki di versi lebih baru tetapi tidak di minor itu. Butir untuk fitur yang tidak dipakai node
   (Kubernetes, provider selain file, plugin, observabilitas, dashboard) disembunyikan atau ditaruh di belakang.
   Judul advisory diambil paling banyak 30 per cek karena batas permintaan GitHub; sisanya menyusul pada cek berikutnya.
   Perintah `/traefik` menampilkan penjelasan yang sama kapan saja.
@@ -208,8 +210,7 @@ admin per node, di tab **Pengaturan** halaman node, panel **Traefik**:
 3. Container baru harus tetap jalan dan port HTTP/HTTPS-nya menjawab selama 5 detik (paling lama ditunggu 45 detik).
    Bila tidak, agent memasang container lama lagi dan melaporkan alasannya beserta log terakhir. Kegagalan itu muncul di
    Dashboard dan Telegram sampai permintaannya dibatalkan atau update berikutnya berhasil.
-4. Bila route di node itu baik, perbarui node lain dengan cara yang sama, lalu naikkan tag di compose node dan deploy
-   server, supaya target dan installer ikut versi baru.
+4. Bila route di node itu baik, perbarui node lain dengan cara yang sama.
 
 Batasan:
 
@@ -218,7 +219,7 @@ Batasan:
   ulang installer sekali di VM itu.
 - File `docker-compose.yml` di VM tidak ikut diubah. `docker compose up -d` biasa tidak mengganggu, karena label compose
   ikut disalin ke container baru, tetapi `--force-recreate` atau mengubah file itu akan memasang lagi versi yang tertulis
-  di sana. Menjalankan ulang installer juga memasang versi target, jadi naikkan tag di compose node dulu.
+  di sana. Menjalankan ulang installer juga memasang versi di compose repo, jadi setelah itu update lagi dari UI.
 - Bila agent mati di tengah update, saat jalan lagi ia menyelesaikan atau membatalkan update itu, dan permintaannya
   tidak diulang.
 
@@ -373,7 +374,7 @@ server/app/
   telegram.py      bot Telegram (status, node, peringatan, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru
   traefik.py       builder dynamic config per node
-  traefik_version.py versi Traefik: target, versi tiap node, cek rilis GitHub, permintaan update
+  traefik_version.py versi Traefik tiap node, cek rilis GitHub, permintaan update
   inventory.py     terima laporan agent, sinkron route label
   route_ops.py     create/edit/delete route (dipakai API & UI)
   api/agent.py     register / report / config / wait (long-poll)

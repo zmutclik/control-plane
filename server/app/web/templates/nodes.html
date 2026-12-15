@@ -18,7 +18,7 @@
 <td data-l="Status"><span>{{ m.status_node(n) }}{% if n.status == 'approved' and n.config_hash and n.config_hash != n.config_applied_hash %}<span class="sub t-warn">Config menunggu agent</span>{% endif %}</span></td>
 <td data-l="Alamat IP" class="num"><span>{{ n.effective_internal_ip or '-' }}{% if n.effective_public_ip %}<span class="sub">publik {{ n.effective_public_ip }}</span>{% endif %}</span></td>
 {% set tr = traefik.get(n.id) %}
-<td data-l="Traefik"><span class="num">{% if tr %}{{ tr.version }}{% if not tr.running %}<span class="sub t-bad">tidak jalan</span>{% elif target and tr.version != target %}<span class="sub t-warn">target {{ target }}</span>{% endif %}{% else %}-{% endif %}</span></td>
+<td data-l="Traefik"><span class="num">{% if tr %}{{ tr.version }}{% if not tr.running %}<span class="sub t-bad">tidak jalan</span>{% elif tr.release.patch %}<span class="sub t-warn">patch {{ tr.release.patch }}</span>{% elif tr.release.latest %}<span class="sub">terbaru {{ tr.release.latest }}</span>{% endif %}{% else %}-{% endif %}</span></td>
 <td data-l="Container"><span class="num">{{ n.containers|selectattr('state','equalto','running')|list|length }} dari {{ n.containers|length }} jalan</span></td>
 <td data-l="Route"><span class="num">{{ n.routes|length }}{% if issues %}<span class="sub t-bad">{{ issues }} bermasalah</span>{% endif %}</span></td>
 <td data-l="Lapor" class="mute">{{ m.waktu(n.last_seen) }}</td>

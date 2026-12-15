@@ -3,8 +3,7 @@
 # lalu ditulis agent ke volume yang dibaca Traefik. Yang diisi di sini hanya .env (alamat server + token).
 services:
   traefik:
-    # Versi lengkap, supaya semua node sama. Server membaca baris ini sebagai target versi Traefik: node yang berbeda
-    # ditandai di Dashboard dan Telegram. Untuk update, naikkan tag ini lalu jalankan ulang installer di satu node dulu.
+    # Versi lengkap yang dipasang installer di VM baru. Setelah terpasang, update Traefik dari halaman node di server.
     image: traefik:v3.6.25
     container_name: cp-traefik
     restart: unless-stopped

@@ -29,8 +29,8 @@ from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, u
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
-from ..traefik_version import (choices, explain, node_problem, release_info, request_update, running_version,
-                               suggested, target, traefik_container, update_state)
+from ..traefik_version import (baseline, choices, explain, node_problem, node_versions, parse, release_info,
+                               request_update, running_version, suggested, traefik_container, update_state)
 from ..validate import is_hostname, is_ip
 from . import chart
 
@@ -299,13 +299,17 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
         if n.status == "approved" and _online(n) and (p := node_problem(n))[0]:
             # Laporan node offline sudah usang, jadi butir ini hilang tanpa kabar saat node offline
             item(p[0], "Traefik", n.name, f"Traefik {p[1]}", f"/ui/nodes/{n.id}", "Lihat", key=f"traefik:{n.id}",
-                 subject=f"node-online:{n.id}", ok="Traefik-nya sudah sesuai")
-    # Kuncinya memuat versi, jadi setiap rilis dikabarkan sekali. Setelah target dinaikkan, hilang tanpa kabar
-    if patch := release_info(db)["patch"]:
+                 subject=f"node-online:{n.id}", ok="Traefik-nya jalan lagi")
+    # Kuncinya memuat versi, jadi setiap rilis dikabarkan sekali. Setelah node tertua diperbarui, hilang tanpa kabar
+    base = baseline(db)
+    if patch := release_info(db, base)["patch"]:
+        p = parse(patch)
+        behind = [f"{', '.join(ns)} ({v})" for v, ns in node_versions(db).items()
+                  if (x := parse(v)) and x[:2] == p[:2] and x < p]
         item("warn", "Traefik", f"Traefik {patch} sudah rilis.",
-             f"Target sekarang {target()}. Biasanya berisi perbaikan keamanan. Update lewat tab Pengaturan "
-             "di halaman node.", "", "",
-             key=f"traefik-patch:{patch}", subject=f"traefik-target:{target()}")
+             (f"Belum dipasang di {'; '.join(behind)}. " if behind else "")
+             + "Biasanya berisi perbaikan keamanan. Update lewat tab Pengaturan di halaman node.", "", "",
+             key=f"traefik-patch:{patch}", subject=f"traefik-base:{base}")
     # Sertifikat
     out += cert_issues(db)
     # DNS
@@ -372,10 +376,11 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 def nodes_page(request: Request, db: Session = Depends(get_db)):
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
     traefik = {}
-    for n in nodes:  # versi yang jalan, dan apakah container-nya jalan
+    for n in nodes:  # versi yang jalan, apakah container-nya jalan, dan rilis yang lebih baru
         if c := traefik_container(n):
-            traefik[n.id] = {"version": running_version(c) or "?", "running": c.state == "running"}
-    return templates.TemplateResponse(request, "nodes.html", {"nodes": nodes, "traefik": traefik, "target": target()})
+            version = running_version(c) or "?"
+            traefik[n.id] = {"version": version, "running": c.state == "running", "release": release_info(db, version)}
+    return templates.TemplateResponse(request, "nodes.html", {"nodes": nodes, "traefik": traefik})
 
 
 @router.get("/ui/add-node")
@@ -394,13 +399,14 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
     cfg = yaml.safe_dump(redact_config(node_config(db, node)), sort_keys=False, allow_unicode=True)
     tr = traefik_container(node)
     ex = explain(db)
-    traefik = {"version": running_version(tr) if tr else "", "target": target(), "release": release_info(db),
+    version = running_version(tr) if tr else ""
+    traefik = {"version": version, "base": ex["base"], "release": release_info(db, version or None),
                "problem": node_problem(node) if node.status == "approved" and _online(node) else ("", ""),
                "container": tr.name if tr else "", "upd": update_state(node), "choices": choices(db, node),
                "suggested": "",
                "advisories": {"patch": len((ex["patch"] or {}).get("advisories", [])),
                               "latest": len((ex["latest"] or {}).get("advisories", []))}}
-    traefik["suggested"] = suggested(traefik["choices"], traefik["version"] or traefik["target"])
+    traefik["suggested"] = suggested(traefik["choices"], version or ex["base"])
     return templates.TemplateResponse(request, "node.html", {
         "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on, "traefik": traefik})
 
