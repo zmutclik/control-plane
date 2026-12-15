@@ -21,6 +21,7 @@
     <a href="/ui/certificates" {{ 'aria-current=page' if path.startswith('/ui/certificates') }}>Sertifikat
       {%- set b = badges.certs %}{% if b.problem %}<span class="badge bad" title="{{ b.problem }} sertifikat bermasalah">{{ b.problem }}<span class="vh"> bermasalah</span></span>{% endif %}
       {%- if b.unsent %}<span class="badge warn" title="{{ b.unsent }} sertifikat belum dikirim ke node yang memakainya">{{ b.unsent }}<span class="vh"> belum dikirim ke node</span></span>{% endif %}</a>
+    <a href="/ui/access" {{ 'aria-current=page' if path.startswith('/ui/access') }}>Akses</a>
     <a href="/ui/audit" {{ 'aria-current=page' if path == '/ui/audit' }}>Riwayat</a>
     {% if user.is_admin %}<a href="/ui/backup" {{ 'aria-current=page' if path.startswith('/ui/backup') }}>Cadangan</a>{% endif %}
   </nav>

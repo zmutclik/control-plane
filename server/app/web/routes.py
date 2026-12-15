@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import app_settings
+from ..access import AccessError, AccessInput, UserRow, access_lists, delete_access_list, save_access_list
 from ..acme_worker import create_order, retry_now
 from ..auth import require_admin, require_login
 from ..backup import BackupError, restore_backup, restore_blocker
@@ -25,7 +26,7 @@ from ..dns import traffic as dns_traffic
 from ..installer import public_url
 from ..inventory import audit, node_config, refresh_node_config, resolve_claim
 from ..labels import hosts_from_rule
-from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
+from ..models import AccessList, AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
@@ -180,6 +181,8 @@ _OK = {
     "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
     "traefik": "Permintaan update dikirim ke agent.",
     "traefik-cancel": "Permintaan update dibatalkan.",
+    "access": "Daftar akses disimpan. Route yang memakainya diperbarui dalam beberapa detik.",
+    "access-deleted": "Daftar akses dihapus.",
 }
 
 
@@ -212,6 +215,7 @@ AUDIT_NAMES = {
     "certificate.revoked": "Sertifikat ditarik dari node", "dns.sync": "Sync DNS", "backup.send": "Cadangan dikirim",
     "backup.restore": "Cadangan dipulihkan", "dns.move": "Hostname dipindah node",
     "node.claim.approve": "Agent pengganti disetujui", "node.claim.reject": "Agent pengganti ditolak",
+    "access.save": "Daftar akses disimpan", "access.delete": "Daftar akses dihapus",
 }
 templates.env.globals.update(
     audit_names=AUDIT_NAMES, online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
@@ -548,7 +552,7 @@ def route_edit(request: Request, route_id: int, db: Session = Depends(get_db), e
     if r is None:
         raise HTTPException(404)
     return templates.TemplateResponse(request, "route.html", {"r": r, "error": error, "own_certs": _own_certs(db, r),
-        "dns_removal": _dns_removal(), "cf_dns": get_settings().cloudflare_dns_on})
+        "dns_removal": _dns_removal(), "cf_dns": get_settings().cloudflare_dns_on, "access_lists": access_lists(db)})
 
 
 @router.post("/ui/routes/{route_id}")
@@ -558,7 +562,7 @@ def route_save(
     container_port: str = Form(""), scheme: str = Form("http"), entrypoints: str = Form(""),
     middlewares: str = Form(""), cert_resolver: str = Form(""), priority: str = Form(""),
     tls: bool = Form(False), enabled: bool = Form(False), pass_host_header: bool = Form(False),
-    skip_tls_verify: bool = Form(False),
+    skip_tls_verify: bool = Form(False), access_list_id: str = Form(""),
     dns_internal: bool = Form(False), cf_target: str = Form("none"), private_restrict: bool = Form(False),
     dns_proxied: str = Form(""),
     db: Session = Depends(get_db), user: str = Depends(require_login),
@@ -573,12 +577,15 @@ def route_save(
             scheme=scheme, entrypoints=_csv(entrypoints), middlewares=_csv(middlewares),
             cert_resolver=cert_resolver.strip(), priority=int(priority) if priority.strip().lstrip("-").isdigit() else None,
             tls=tls, enabled=enabled, pass_host_header=pass_host_header, skip_tls_verify=skip_tls_verify,
-            dns_internal=dns_internal, private_restrict=private_restrict, **_cf_fields(cf_target),
+            access_list_id=int(access_list_id) if access_list_id.isdigit() else None, dns_internal=dns_internal, private_restrict=private_restrict, **_cf_fields(cf_target),
             dns_proxied={"": None, "true": True, "false": False}.get(dns_proxied),
         )
     except ValidationError as e:
         return _back(f"/ui/routes/{route_id}?error=" + quote(str(_err(e))))
-    patch_route(db, r, data, user)
+    try:
+        patch_route(db, r, data, user)
+    except HTTPException as e:
+        return _back(f"/ui/routes/{route_id}?error=" + quote(str(e.detail)))
     return _back(f"/ui/routes/{route_id}?ok=saved")
 
 
@@ -599,6 +606,72 @@ def route_reset(route_id: int, db: Session = Depends(get_db), user: str = Depend
         raise HTTPException(404)
     reset_route(db, r, user)
     return _back(f"/ui/routes/{route_id}?ok=reset")
+
+
+# ---------- daftar akses ----------
+@router.get("/ui/access")
+def access_page(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(request, "access_lists.html", {"lists": access_lists(db)})
+
+
+def _access_form(request: Request, acl: AccessList | None, data: AccessInput | None = None, error: str = ""):
+    if data is None:
+        data = AccessInput(name=acl.name, satisfy_any=acl.satisfy_any, pass_auth=acl.pass_auth, allow=list(acl.allow),
+                           users=[UserRow(u, original=u) for u in acl.usernames]) if acl else AccessInput(name="")
+    return templates.TemplateResponse(request, "access_list.html", {"a": acl, "d": data, "error": error},
+                                      status_code=422 if error else 200)
+
+
+@router.get("/ui/access/new")
+def access_new(request: Request):
+    return _access_form(request, None)
+
+
+@router.get("/ui/access/{acl_id}")
+def access_edit(request: Request, acl_id: int, db: Session = Depends(get_db)):
+    acl = db.get(AccessList, acl_id)
+    if acl is None:
+        raise HTTPException(404)
+    return _access_form(request, acl)
+
+
+# decorator terdalam didaftarkan lebih dulu, jadi "new" harus paling dekat ke fungsi
+@router.post("/ui/access/{acl_id}")
+@router.post("/ui/access/new")
+def access_save(
+    request: Request, acl_id: int | None = None, name: str = Form(""), satisfy: str = Form("all"),
+    pass_auth: bool = Form(False), allow: list[str] = Form([]), user_name: list[str] = Form([]),
+    user_pass: list[str] = Form([]), user_orig: list[str] = Form([]),
+    db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    row = db.get(AccessList, acl_id) if acl_id is not None else AccessList()
+    if row is None:
+        raise HTTPException(404)
+    # Setiap baris pengguna mengirim ketiga kolom (user_orig kosong untuk pengguna baru)
+    if not len(user_name) == len(user_pass) == len(user_orig):
+        raise HTTPException(400, "isian pengguna tidak lengkap")
+    rows = [UserRow(n, p, o) for n, p, o in zip(user_name, user_pass, user_orig)]
+    data = AccessInput(name=name, satisfy_any=satisfy == "any", pass_auth=pass_auth, allow=allow, users=rows)
+    try:
+        save_access_list(db, row, data, user)
+    except AccessError as e:
+        db.rollback()
+        for u in data.users:
+            u.password = ""  # jangan kirim balik password ke browser
+        return _access_form(request, db.get(AccessList, acl_id) if acl_id is not None else None, data, str(e))
+    return _back("/ui/access?ok=access")
+
+
+@router.post("/ui/access/{acl_id}/delete")
+def access_delete(request: Request, acl_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    acl = db.get(AccessList, acl_id)
+    if acl is None:
+        raise HTTPException(404)
+    try:
+        delete_access_list(db, acl, user)
+    except AccessError as e:
+        return _access_form(request, acl, error=str(e))
+    return _back("/ui/access?ok=access-deleted")
 
 
 # ---------- sertifikat ----------

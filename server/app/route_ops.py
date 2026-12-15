@@ -8,18 +8,20 @@ from .config import get_settings
 from .dns.sync import request_dns_sync
 from .inventory import audit, refresh_node_config
 from .labels import host_rule
-from .models import Node, Route
+from .models import AccessList, Node, Route
 from .schemas import RouteCreate, RoutePatch
 
 _FIELDS = (
     "entrypoints", "middlewares", "priority", "tls", "cert_resolver", "target_url",
-    "container_name", "container_port", "scheme", "pass_host_header", "skip_tls_verify",
+    "container_name", "container_port", "scheme", "pass_host_header", "skip_tls_verify", "access_list_id",
     "dns_internal", "dns_public", "dns_private", "private_restrict", "dns_proxied", "enabled",
 )
 
 
-def _apply(route: Route, data: RouteCreate | RoutePatch) -> None:
+def _apply(db: Session, route: Route, data: RouteCreate | RoutePatch) -> None:
     sent = data.model_fields_set
+    if data.access_list_id is not None and db.get(AccessList, data.access_list_id) is None:
+        raise HTTPException(404, "daftar akses tidak ditemukan")
     if route.source != "node":  # hostname route DNS node tidak bisa diubah
         if data.hostnames:
             route.rule = host_rule(data.hostnames)
@@ -28,7 +30,7 @@ def _apply(route: Route, data: RouteCreate | RoutePatch) -> None:
     for f in _FIELDS:
         if f in sent:
             v = getattr(data, f)
-            if v is None and f not in ("priority", "dns_proxied", "container_port"):
+            if v is None and f not in ("priority", "dns_proxied", "container_port", "access_list_id"):
                 continue
             setattr(route, f, v)
     # satu hostname hanya punya satu tujuan di Cloudflare
@@ -55,7 +57,7 @@ def create_route(db: Session, data: RouteCreate, actor: str) -> Route:
         entrypoints=[e.strip() for e in s.default_entrypoints.split(",") if e.strip()],
         cert_resolver=s.default_cert_resolver, middlewares=[],
     )
-    _apply(route, data)
+    _apply(db, route, data)
     db.add(route)
     db.flush()
     audit(db, actor, "route.create", f"{node.name}/{route.name} rule={route.rule}")
@@ -66,7 +68,7 @@ def create_route(db: Session, data: RouteCreate, actor: str) -> Route:
 
 
 def patch_route(db: Session, route: Route, data: RoutePatch, actor: str) -> Route:
-    _apply(route, data)
+    _apply(db, route, data)
     if route.source == "label":
         route.overridden = True  # diedit di server -> label tidak menimpa lagi
     audit(db, actor, "route.update", f"{route.node.name}/{route.name} {data.model_dump(exclude_unset=True)}")
@@ -100,7 +102,9 @@ def reset_route(db: Session, route: Route, actor: str) -> None:
     if route.source != "label":
         raise HTTPException(400, "hanya route dari label yang bisa di-reset")
     route.overridden = False
-    route.skip_tls_verify = False  # tidak ada labelnya, jadi laporan agent tidak mengembalikannya
+    # tidak ada labelnya, jadi laporan agent tidak mengembalikannya
+    route.skip_tls_verify = False
+    route.access_list_id = None
     route.enabled = True
     audit(db, actor, "route.reset", f"{route.node.name}/{route.name}")
     db.commit()

@@ -43,12 +43,12 @@ def init_db(target: Engine | None = None) -> None:
 
 
 def _add_missing_columns(engine: Engine) -> None:
-    """Database dari versi lama: tambahkan kolom baru. Hanya untuk kolom yang punya server_default."""
+    """Database dari versi lama: tambahkan kolom baru. Hanya untuk kolom yang punya server_default atau boleh NULL."""
     with engine.begin() as conn:
         for table in ("routes", "nodes"):
             have = {c["name"] for c in inspect(conn).get_columns(table)}
             for col in Base.metadata.tables[table].columns:
-                if col.name not in have and col.server_default is not None:
+                if col.name not in have and (col.server_default is not None or col.nullable):
                     ddl = CreateColumn(col).compile(dialect=engine.dialect)
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {ddl}")
 

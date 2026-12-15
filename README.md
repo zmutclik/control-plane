@@ -102,6 +102,18 @@ Buka menu **Sertifikat**, lalu pilih salah satu:
 - **Minta Let's Encrypt**: gratis dan diperpanjang otomatis. Isi dulu `CP_CLOUDFLARE_API_TOKEN` di `.env`.
 - **Unggah sertifikat**: untuk sertifikat yang Anda beli. Peringatan muncul mulai 30 hari sebelum masa berlakunya habis.
 
+## Membatasi akses
+
+Menu **Akses** berisi daftar akses yang bisa dipilih di halaman route (bagian **Akses**):
+
+- **Aturan IP**: IP atau subnet yang diizinkan, boleh lebih dari satu. Selain itu ditolak (*deny all*).
+- **Pengguna**: login yang diminta browser. Password disimpan sebagai hash, bukan teks asli.
+- **Cukup salah satu (Satisfy Any)**: pengunjung dari IP yang diizinkan langsung masuk, yang lain bisa masuk dengan
+  login. **Harus semua (Satisfy All)**: harus dari IP yang diizinkan dan tetap login.
+- **Teruskan login ke aplikasi (Pass Auth to Upstream)**: header `Authorization` ikut dikirim ke aplikasi.
+
+Hanya admin yang bisa mengubah daftar akses. Operator bisa memilihnya di route.
+
 ## Akun
 
 | Akun | Bisa apa |

@@ -132,6 +132,8 @@ class Route(Base):
     pass_host_header: Mapped[bool] = mapped_column(Boolean, default=True)
     # Tujuan https dengan sertifikat buatan sendiri (mis. Proxmox): Traefik tidak memeriksa sertifikatnya
     skip_tls_verify: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Daftar akses (IP yang diizinkan dan/atau login). Tidak bisa dihapus selama masih dipakai route
+    access_list_id: Mapped[int | None] = mapped_column(ForeignKey("access_lists.id"), nullable=True)
 
     # DNS
     dns_internal: Mapped[bool] = mapped_column(Boolean, default=False)  # -> Pi-hole, hanya bila dipilih
@@ -145,6 +147,7 @@ class Route(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     node: Mapped[Node] = relationship(back_populates="routes")
+    access_list: Mapped["AccessList | None"] = relationship(back_populates="routes")
 
     @property
     def has_target(self) -> bool:
@@ -160,6 +163,30 @@ class Route(Base):
     def cf_ip(self) -> str:
         """IP untuk record Cloudflare. Kosong bila tidak diminta atau IP node belum diketahui."""
         return {"private": self.node.effective_internal_ip, "public": self.node.effective_public_ip}.get(self.cf_target, "")
+
+
+class AccessList(Base):
+    """Pembatasan akses route: IP yang diizinkan (sisanya ditolak) dan/atau login (basic auth)."""
+
+    __tablename__ = "access_lists"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    # True: cukup salah satu (IP diizinkan ATAU login benar). False: keduanya harus terpenuhi
+    satisfy_any: Mapped[bool] = mapped_column(Boolean, default=False)
+    # True: header Authorization ikut diteruskan ke aplikasi
+    pass_auth: Mapped[bool] = mapped_column(Boolean, default=False)
+    # [{"username": "admin", "hash": "$apr1$..."}], password tidak pernah disimpan apa adanya
+    users: Mapped[list] = mapped_column(JSON, default=list)
+    # IP atau subnet yang diizinkan, mis. ["10.0.0.0/8", "192.168.1.5"]. Selain itu ditolak
+    allow: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    routes: Mapped[list[Route]] = relationship(back_populates="access_list", order_by=Route.name)
+
+    @property
+    def usernames(self) -> list[str]:
+        return [u["username"] for u in self.users or []]
 
 
 class Middleware(Base):

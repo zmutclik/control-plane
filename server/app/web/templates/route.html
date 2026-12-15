@@ -35,6 +35,12 @@
 <label class="check" data-target><input type="checkbox" name="skip_tls_verify" value="true" {{ 'checked' if r.skip_tls_verify }}><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
 </div></div></section>
 
+<section class="panel" data-target><div class="panel-head"><div><h2>Akses</h2><p>Siapa yang boleh membuka route ini. Daftar akses diatur di menu <a href="/ui/access">Akses</a>.</p></div></div><div class="panel-body"><div class="fields">
+<div class="field"><label for="acl">Daftar akses</label><select id="acl" name="access_list_id"><option value="">Terbuka untuk semua</option>
+{% for a in access_lists %}<option value="{{ a.id }}" {{ 'selected' if a.id == r.access_list_id }}>{{ a.name }}: {% if a.allow and a.users %}{{ 'IP atau login' if a.satisfy_any else 'IP dan login' }}{% elif a.allow %}IP saja{% else %}login saja{% endif %}</option>{% endfor %}</select>
+{% if not access_lists %}<p class="hint">Belum ada daftar akses. <a href="/ui/access/new">Buat daftar akses</a></p>{% endif %}</div>
+</div></div></section>
+
 <section class="panel"><div class="panel-head"><h2>DNS</h2></div><div class="panel-body"><div class="fields">
 <label class="check"><input type="checkbox" name="dns_internal" value="true" {{ 'checked' if r.dns_internal }}><span>Pi-hole (jaringan internal){% if not r.node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(r.node, cf_dns, r.cf_target) }}

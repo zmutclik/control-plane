@@ -128,6 +128,24 @@ Traefik memeriksa sertifikat tujuan `https://`. Bila tidak dipercaya atau tidak 
 di route itu. Di form **Tambah route manual** centang ini sudah aktif; matikan bila sertifikat tujuannya resmi.
 Lewat API (`skip_tls_verify`) bawaannya mati, dan label container tidak bisa menyalakannya.
 
+## Daftar akses
+
+Daftar akses (menu **Akses**, tabel `access_lists`) dipasang di route lewat `access_list_id`. Di config Traefik:
+
+- Aturan IP menjadi middleware `cp-access-<id>-ip` (`ipAllowList`). Pengunjung lain mendapat 403.
+- Pengguna menjadi `cp-access-<id>-auth` (`basicAuth`, hash `$apr1$` seperti `htpasswd -m`). Tanpa
+  *Pass Auth to Upstream*, middleware ini memakai `removeHeader: true`.
+- *Satisfy All*: kedua middleware dipasang berurutan di router.
+- *Satisfy Any* dengan IP dan pengguna: dua router untuk service yang sama. Router `<route>` memakai
+  `(<rule>) && (ClientIP(...) || ...)` tanpa login, router `<route>-cp-auth` memakai rule asli dengan login. Router
+  IP menang karena rule-nya lebih panjang; bila route punya prioritas manual, router IP mendapat prioritas + 1.
+- `cp-private-only` (route private) tetap paling depan di kedua router.
+
+`ipAllowList` dan `ClientIP` memakai IP pengirim koneksi. Route yang lewat proxy Cloudflare (awan oranye) melihat IP
+Cloudflare, bukan IP pengunjung. Daftar akses yang masih dipakai route tidak bisa dihapus, dan **Kembalikan ke nilai
+label** melepas daftar akses dari route itu. API: `GET /api/access-lists` (tanpa hash), `access_list_id` di
+`POST/PATCH /api/routes` (`null` = terbuka).
+
 ## Coba di lab (satu mesin)
 
 ```bash

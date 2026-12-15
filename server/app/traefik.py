@@ -8,7 +8,7 @@ from typing import Any
 from .certs import best_certificate, decrypt_key
 from .config import get_settings
 from .labels import default_port, hosts_from_rule
-from .models import Certificate, Container, Middleware, Node, Route
+from .models import AccessList, Certificate, Container, Middleware, Node, Route
 from .validate import why_unsendable
 
 
@@ -16,6 +16,26 @@ from .validate import why_unsendable
 PRIVATE_MIDDLEWARE = "cp-private-only"
 # serversTransport untuk route dengan skip_tls_verify
 INSECURE_TRANSPORT = "cp-skip-tls-verify"
+# Middleware daftar akses: cp-access-<id>-ip dan cp-access-<id>-auth. Router kedua (login) bernama <route>-cp-auth
+ACCESS_PREFIX = "cp-access-"
+AUTH_ROUTER_SUFFIX = "-cp-auth"
+
+
+def access_middlewares(acl: AccessList) -> dict[str, Any]:
+    """Middleware Traefik untuk satu daftar akses, kunci "ip" dan/atau "auth"."""
+    out: dict[str, Any] = {}
+    if acl.allow:
+        out["ip"] = (f"{ACCESS_PREFIX}{acl.id}-ip", {"ipAllowList": {"sourceRange": list(acl.allow)}})
+    if acl.users:
+        auth = {"users": [f"{u['username']}:{u['hash']}" for u in acl.users], "realm": acl.name}
+        if not acl.pass_auth:
+            auth["removeHeader"] = True
+        out["auth"] = (f"{ACCESS_PREFIX}{acl.id}-auth", {"basicAuth": auth})
+    return out
+
+
+def _client_ip_rule(rule: str, allow: list[str]) -> str:
+    return f"({rule}) && ({' || '.join(f'ClientIP(`{ip}`)' for ip in allow)})"
 
 
 def resolve_target(route: Route, node: Node, containers: dict[str, Container]) -> str | None:
@@ -69,6 +89,7 @@ def build_config(
     containers = {c.name: c for c in node.containers}
     routers: dict[str, Any] = {}
     services: dict[str, Any] = {}
+    access: dict[str, Any] = {}
 
     for r in sorted(routes, key=lambda x: x.name):
         if not r.enabled:
@@ -80,11 +101,19 @@ def build_config(
         if r.entrypoints:
             router["entryPoints"] = list(r.entrypoints)
         # Paling depan, supaya pengunjung dari luar ditolak sebelum middleware lain berjalan
-        mws = ([PRIVATE_MIDDLEWARE] if r.dns_private and r.private_restrict else []) + list(r.middlewares or [])
+        private = [PRIVATE_MIDDLEWARE] if r.dns_private and r.private_restrict else []
+        acl = access_middlewares(r.access_list) if r.access_list else {}
+        access.update(acl.values())
+        either = r.access_list is not None and r.access_list.satisfy_any and len(acl) == 2
+        # "Cukup salah satu": router ini untuk IP yang diizinkan (tanpa login), router -cp-auth untuk yang lain
+        mws = private + ([] if either else [m for m, _ in acl.values()]) + list(r.middlewares or [])
+        if either:
+            router["rule"] = _client_ip_rule(r.rule, r.access_list.allow)
         if mws:
             router["middlewares"] = mws
         if r.priority is not None:
-            router["priority"] = r.priority
+            # Router IP harus menang dari router login, jadi prioritasnya satu lebih tinggi
+            router["priority"] = r.priority + 1 if either else r.priority
         if r.tls:
             own = [best_certificate(allowed, h) for h in hosts_from_rule(r.rule)]
             used.update({c.id: c for c in own if c})
@@ -92,6 +121,11 @@ def build_config(
             need_resolver = r.cert_resolver and not (own and all(own))
             router["tls"] = {"certResolver": r.cert_resolver} if need_resolver else {}
         routers[r.name] = router
+        if either:
+            auth_router = {**router, "rule": r.rule, "middlewares": private + [acl["auth"][0]] + list(r.middlewares or [])}
+            if r.priority is not None:
+                auth_router["priority"] = r.priority
+            routers[r.name + AUTH_ROUTER_SUFFIX] = auth_router
 
         lb: dict[str, Any] = {"servers": [{"url": url}]}
         if not r.pass_host_header:
@@ -105,6 +139,7 @@ def build_config(
         middlewares[m.name] = m.config
     for name, cfg in (node.label_middlewares or {}).items():
         middlewares.setdefault(name, cfg)  # middleware global menang bila nama sama
+    middlewares.update(access)  # nama bawaan: definisi lain dengan nama ini diabaikan
     if any(PRIVATE_MIDDLEWARE in r.get("middlewares", []) for r in routers.values()):
         ranges = [x.strip() for x in get_settings().private_ranges.split(",") if x.strip()]
         middlewares[PRIVATE_MIDDLEWARE] = {"ipAllowList": {"sourceRange": ranges}}

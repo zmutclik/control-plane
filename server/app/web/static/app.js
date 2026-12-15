@@ -129,6 +129,22 @@
   const syncCf = () => $$("[data-cf]").forEach(el => el.hidden = el.dataset.cf !== cf.find(i => i.checked).value);
   if (cf.length) { cf.forEach(i => i.onchange = syncCf); syncCf(); }
 
+  // Baris isian yang bisa ditambah dan dihapus (daftar akses). Baris terakhir dikosongkan, tidak dibuang
+  document.addEventListener("click", e => {
+    const add = e.target.closest("[data-addrow]");
+    if (add) {
+      const t = $("#" + add.dataset.addrow), list = $("#" + add.dataset.addrow.slice(2));
+      list.append(t.content.cloneNode(true));
+      $("input:not([type=hidden])", list.lastElementChild).focus();
+    }
+    const del = e.target.closest("[data-delrow]");
+    if (del) {
+      const row = del.closest(".row");
+      if (row.parentElement.children.length > 1) row.remove();
+      else $$("input", row).forEach(i => i.value = "");
+    }
+  });
+
   // Operator: isian khusus admin tampil tetapi tidak bisa diubah
   $$(".operator form[method=post]:not([data-op])").forEach(f => $$("input,select,textarea", f).forEach(i => i.disabled = true));
 

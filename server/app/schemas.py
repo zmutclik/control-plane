@@ -153,6 +153,7 @@ class RouteBase(BaseModel):
     scheme: str | None = Field(None, pattern="^(http|https|h2c)$")
     pass_host_header: bool | None = None
     skip_tls_verify: bool | None = Field(None, description="Jangan periksa sertifikat tujuan https (mis. Proxmox)")
+    access_list_id: int | None = Field(None, description="ID daftar akses (GET /api/access-lists). null = terbuka untuk semua")
     dns_internal: bool | None = None
     dns_public: bool | None = Field(None, description="Cloudflare menuju IP publik node")
     dns_private: bool | None = Field(None, description="Cloudflare menuju IP internal node, tanpa proxy")
@@ -219,12 +220,25 @@ class RouteOut(BaseModel):
     scheme: str
     pass_host_header: bool
     skip_tls_verify: bool
+    access_list_id: int | None
     dns_internal: bool
     dns_public: bool
     dns_private: bool
     private_restrict: bool
     dns_proxied: bool | None
     updated_at: datetime
+
+
+class AccessListOut(BaseModel):
+    """Hash password sengaja tidak dikembalikan."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    satisfy_any: bool = Field(description="True: cukup IP diizinkan ATAU login benar. False: keduanya")
+    pass_auth: bool = Field(description="Header Authorization diteruskan ke aplikasi")
+    usernames: list[str]
+    allow: list[str] = Field(description="IP/subnet yang diizinkan, selain itu ditolak")
 
 
 class MiddlewareIn(BaseModel):

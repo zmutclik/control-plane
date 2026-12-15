@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Akses - control-plane{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Daftar akses</h1><p>Batasi siapa yang boleh membuka route: hanya IP tertentu, harus login, atau keduanya. Pilih daftar akses di halaman route.</p></div>
+{% if lists %}<div class="actions"><a class="btn primary" href="/ui/access/new">Tambah daftar akses</a></div>{% endif %}</div>
+
+<section class="panel">
+{% if lists %}<div class="scroll"><table class="cards"><thead><tr><th>Nama</th><th>IP diizinkan</th><th>Pengguna</th><th>Syarat</th><th>Route</th></tr></thead><tbody>
+{% for a in lists %}<tr>
+<td><a class="name" href="/ui/access/{{ a.id }}">{{ a.name }}</a>{% if a.users and a.pass_auth %}<span class="sub">login diteruskan ke aplikasi</span>{% endif %}</td>
+<td data-l="IP diizinkan"><span>{% for ip in a.allow[:4] %}<code class="blk nowrap">{{ ip }}</code>{% else %}<span class="mute">semua IP</span>{% endfor %}{% if a.allow|length > 4 %}<span class="sub">dan {{ a.allow|length - 4 }} lainnya</span>{% endif %}</span></td>
+<td data-l="Pengguna">{{ a.users|length or '-' }}</td>
+<td data-l="Syarat">{% if a.allow and a.users %}{{ 'IP atau login' if a.satisfy_any else 'IP dan login' }}{% elif a.allow %}IP saja{% else %}Login saja{% endif %}</td>
+<td data-l="Route"><span>{% for r in a.routes[:3] %}<a class="blk" href="/ui/routes/{{ r.id }}">{{ r.name }}</a>{% else %}<span class="mute">belum dipakai</span>{% endfor %}{% if a.routes|length > 3 %}<span class="sub">dan {{ a.routes|length - 3 }} lainnya</span>{% endif %}</span></td>
+</tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="empty"><h3>Belum ada daftar akses</h3><p>Semua route terbuka untuk siapa pun yang tahu alamatnya.</p>
+<div class="actions" style="justify-content:center"><a class="btn primary" href="/ui/access/new">Tambah daftar akses</a></div></div>{% endif %}
+</section>
+{% endblock %}

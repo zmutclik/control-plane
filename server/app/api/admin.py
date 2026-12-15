@@ -10,10 +10,10 @@ from ..db import get_db
 from ..config import get_settings
 from ..dns.sync import SyncBusy, hostname_conflicts, move_hostname, sync_now
 from ..inventory import audit, node_config, refresh_all_nodes, refresh_node_config, resolve_claim
-from ..models import AuditLog, Certificate, Container, DnsRecord, Middleware, Node, Route
+from ..models import AccessList, AuditLog, Certificate, Container, DnsRecord, Middleware, Node, Route
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import (
-    CertificateIn, CertificateOut, ClaimIn, ContainerOut, DnsRecordOut, HostnameConflictOut, HostnameMoveIn,
+    AccessListOut, CertificateIn, CertificateOut, ClaimIn, ContainerOut, DnsRecordOut, HostnameConflictOut, HostnameMoveIn,
     MiddlewareIn, MiddlewareOut, NodeOut, NodePatch, RouteCreate, RouteOut, RoutePatch, SyncOut,
 )
 from ..traefik import redact_config
@@ -119,6 +119,12 @@ def remove_route(route_id: int, db: Session = Depends(get_db), user: str = Depen
 def reset_label_route(route_id: int, db: Session = Depends(get_db), user: str = Depends(require_login)):
     reset_route(db, _route(db, route_id), user)
     return {"result": "reset"}
+
+
+# ---------- daftar akses (dikelola lewat Web UI, menu Akses) ----------
+@router.get("/access-lists", response_model=list[AccessListOut])
+def list_access_lists(db: Session = Depends(get_db), _: str = Depends(require_login)):
+    return _rows(db, select(AccessList).order_by(AccessList.name))
 
 
 # ---------- middlewares (global) ----------

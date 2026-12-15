@@ -166,7 +166,7 @@ a.tile:hover{border-color:var(--line-strong);color:var(--fg)}
 .login{width:min(420px,100%);margin:8vh auto 0}.login h1{font-size:20px}
 .me{display:flex;align-items:center;gap:12px;color:var(--mute);font-size:14px;white-space:nowrap}
 /* Akun operator: sembunyikan aksi khusus admin. Server tetap menolaknya; ini hanya merapikan tampilan */
-.operator form[method=post]:not([data-op]) :is(button,.savebar),.operator a.btn:is([href="/ui/add-node"],[href="/ui/certificates/new"],[href="/ui/certificates/letsencrypt"],[href="/ui/certificates/cloudflare"]){display:none}
+.operator form[method=post]:not([data-op]) :is(button,.savebar),.operator a.btn:is([href="/ui/add-node"],[href="/ui/certificates/new"],[href="/ui/certificates/letsencrypt"],[href="/ui/certificates/cloudflare"],[href="/ui/access/new"]){display:none}
 
 /* Utilitas */
 .blk{display:block}.nowrap{white-space:nowrap}.stack.wide{gap:20px}
@@ -183,3 +183,8 @@ a.tile:hover{border-color:var(--line-strong);color:var(--fg)}
 .legend .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .sw.lokal{background:var(--lokal)}.sw.publik{background:var(--publik)}
 .panel-head form.actions{flex-wrap:nowrap}.panel-head form.actions select{width:auto;max-width:min(320px,60vw)}
+
+/* Baris isian berulang (daftar akses) */
+.rows{display:grid;gap:8px}
+.row{display:flex;align-items:center;gap:8px}.row input[type=text],.row input[type=password]{flex:1;min-width:0}
+.row .tag{min-width:52px;text-align:center;font-family:var(--mono)}

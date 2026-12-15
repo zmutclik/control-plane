@@ -40,7 +40,7 @@
 <thead><tr><th>Nama</th><th>Hostname dan tujuan</th><th>Status</th><th>DNS</th></tr></thead><tbody>
 {% for r in node.routes %}
 <tr>
-<td><a class="name" href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}">{{ r.name }}</a>{% if r.source == 'label' %}<span class="sub">dari label{{ ', diedit' if r.overridden }}</span>{% elif r.source == 'node' %}<span class="sub">DNS node</span>{% endif %}</td>
+<td><a class="name" href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}">{{ r.name }}</a>{% if r.source == 'label' %}<span class="sub">dari label{{ ', diedit' if r.overridden }}</span>{% elif r.source == 'node' %}<span class="sub">DNS node</span>{% endif %}{% if r.access_list and r.has_target %}<span class="sub">akses: {{ r.access_list.name }}</span>{% endif %}</td>
 <td><div class="flow"><div>{{ m.hosts(r) }}</div><div class="arrow" role="img" aria-label="menuju"></div><div>{{ m.tujuan(r) }}</div></div></td>
 <td data-l="Status">{{ m.status_route(r) }}</td>
 <td data-l="DNS"><span>{% if r.dns_internal %}<span class="tag">Pi-hole</span> {% endif %}{% if r.cf_target != 'none' %}<span class="tag">Cloudflare {{ {'private': 'private', 'public': 'publik'}[r.cf_target] }}</span>{% endif %}{% if not r.dns_internal and r.cf_target == 'none' %}<span class="mute">-</span>{% endif %}</span></td>

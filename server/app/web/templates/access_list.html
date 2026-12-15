@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ a.name if a else 'Tambah daftar akses' }} - control-plane{% endblock %}
+{% macro baris_ip(v='') %}<div class="row"><span class="tag">allow</span><input type="text" name="allow" value="{{ v }}" placeholder="192.168.1.0/24" aria-label="IP atau subnet yang diizinkan" autocomplete="off" spellcheck="false" pattern="\s*[0-9A-Fa-f.:]+(/[0-9]{1,3})?\s*" title="IP atau subnet, misalnya 192.168.1.10 atau 10.0.0.0/8"><button type="button" class="btn small" data-delrow aria-label="Hapus baris ini">Hapus</button></div>{% endmacro %}
+{% macro baris_user(u=none) %}<div class="row"><input type="hidden" name="user_orig" value="{{ u.original if u else '' }}">
+<input type="text" name="user_name" value="{{ u.username if u else '' }}" placeholder="nama pengguna" aria-label="Nama pengguna" autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9._@\-]+" title="Huruf, angka, titik, strip, garis bawah, atau @">
+<input type="password" name="user_pass" placeholder="{{ 'tidak diubah' if u and u.original else 'password' }}" aria-label="Password{{ ' baru, kosongkan bila tidak diubah' if u and u.original }}" autocomplete="new-password">
+<button type="button" class="btn small" data-delrow aria-label="Hapus pengguna ini">Hapus</button></div>{% endmacro %}
+{% block content %}
+<div class="head"><div><p class="crumb"><a href="/ui/access">Akses</a> / {{ a.name if a else 'Tambah' }}</p><h1>{{ a.name if a else 'Tambah daftar akses' }}</h1></div></div>
+{% if d.users and request.url.scheme == 'http' %}<div class="note warn"><div><b>Halaman ini dibuka lewat HTTP.</b> Password terkirim tanpa enkripsi, kecuali lewat VPN.</div></div>{% endif %}
+
+<form method="post" action="/ui/access/{{ a.id if a else 'new' }}" class="stack wide">
+<section class="panel"><div class="panel-body"><div class="fields">
+<div class="field"><label for="name">Nama</label><input type="text" id="name" name="name" value="{{ d.name }}" required maxlength="100" pattern="[A-Za-z0-9 ._\-]+" title="Huruf, angka, spasi, titik, strip, atau garis bawah" placeholder="kantor-saja" autocomplete="off"></div>
+<fieldset><legend>Syarat bila IP dan pengguna sama-sama diisi</legend><div class="stack">
+<label class="check"><input type="radio" name="satisfy" value="any" {{ 'checked' if d.satisfy_any }}><span>Cukup salah satu (Satisfy Any)<span>Pengunjung dari IP yang diizinkan langsung masuk. Pengunjung lain bisa masuk dengan login.</span></span></label>
+<label class="check"><input type="radio" name="satisfy" value="all" {{ 'checked' if not d.satisfy_any }}><span>Harus semua (Satisfy All)<span>Pengunjung harus dari IP yang diizinkan dan tetap harus login.</span></span></label>
+</div></fieldset>
+<label class="check"><input type="checkbox" name="pass_auth" value="true" {{ 'checked' if d.pass_auth }}><span>Teruskan login ke aplikasi (Pass Auth to Upstream)<span>Header <code>Authorization</code> ikut dikirim ke aplikasi. Biarkan mati, kecuali aplikasinya memakai login yang sama.</span></span></label>
+</div></div></section>
+
+<section class="panel"><div class="panel-head"><div><h2>Pengguna</h2><p>Login yang diminta browser (basic auth). Kosongkan bila tidak perlu login.</p></div></div>
+<div class="panel-body"><div class="fields"><div class="rows" id="users">
+{% for u in d.users %}{{ baris_user(u) }}{% else %}{{ baris_user() }}{% endfor %}</div>
+<div><button type="button" class="btn small" data-addrow="t-user">Tambah pengguna</button></div></div></div></section>
+
+<section class="panel"><div class="panel-head"><div><h2>Aturan IP</h2><p>IP atau subnet yang diizinkan. Kosongkan bila semua IP boleh (hanya dibatasi login).</p></div></div>
+<div class="panel-body"><div class="fields"><div class="rows" id="allow">
+{% for ip in d.allow %}{{ baris_ip(ip) }}{% else %}{{ baris_ip() }}{% endfor %}</div>
+<div class="row" aria-label="Aturan terakhir"><span class="tag">deny</span><code>all</code><span class="mute small">Selain di atas ditolak (403), berlaku bila ada IP yang diisi.</span></div>
+<div><button type="button" class="btn small" data-addrow="t-allow">Tambah IP</button></div></div></div></section>
+
+<div class="savebar"><button class="btn primary">Simpan</button><a class="btn" href="/ui/access">Batal</a>{% if a %}<button class="btn danger" form="hapus">Hapus</button>{% endif %}</div>
+</form>
+<template id="t-user">{{ baris_user() }}</template>
+<template id="t-allow">{{ baris_ip() }}</template>
+
+{% if a %}{% if a.routes %}<section class="panel"><div class="panel-head"><h2>Dipakai route</h2></div><ul class="log plain">
+{% for r in a.routes %}<li><a href="/ui/routes/{{ r.id }}">{{ r.name }}</a> di {{ r.node.name }}</li>{% endfor %}</ul></section>{% endif %}
+<form id="hapus" method="post" action="/ui/access/{{ a.id }}/delete" data-confirm="Hapus daftar akses {{ a.name }}?" data-detail="{{ 'Masih dipakai %d route, ganti dulu di route itu.'|format(a.routes|length) if a.routes else 'Belum dipakai route mana pun.' }}" data-action="Hapus"></form>{% endif %}
+{% endblock %}
