@@ -93,19 +93,18 @@
 </form></div></section>
 {% set up = traefik.upd %}
 <section class="panel" id="traefik">
-<div class="panel-head"><div><h2>Traefik</h2><p>Versi sekarang {{ traefik.version or 'tidak diketahui' }}, target semua node {{ traefik.target or 'tidak diketahui' }}.</p></div>
+<div class="panel-head"><div><h2>Traefik {{ traefik.version or '' }}</h2><p>Target semua node {{ traefik.target or 'tidak diketahui' }}.</p></div>
 {% if up.state == 'waiting' %}<span class="st warn">Menunggu agent</span>{% elif up.state == 'ok' %}<span class="st ok">Update ke {{ up.request.version }} berhasil</span>{% elif up.state == 'failed' %}<span class="st bad">Update ke {{ up.request.version }} gagal</span>{% endif %}</div>
 <div class="panel-body stack">
-{% if up.state == 'waiting' %}<p>Diminta {{ up.request.by }} untuk versi {{ up.request.version }}. Agent memasangnya dalam beberapa detik sampai 1 menit. Muat ulang halaman untuk melihat hasilnya.{% if not up.supported %} Agent di node ini masih versi lama dan belum bisa update Traefik: jalankan ulang installer sekali di VM ini.{% endif %}</p>
+{% if up.state == 'waiting' %}<p>{% if up.supported %}Ke {{ up.request.version }}. Muat ulang halaman untuk melihat hasilnya.{% else %}Agent di node ini belum bisa update Traefik. Jalankan ulang installer sekali di VM ini.{% endif %}</p>
 {% elif up.state == 'failed' %}<div class="note bad"><div><b>Traefik tetap versi {{ traefik.version or 'sebelumnya' }}.</b> {{ up.result.error }}</div></div>{% endif %}
 {% if not traefik.container %}<p class="mute">Container Traefik tidak terlihat di node ini.</p>
 {% elif traefik.container != 'cp-traefik' %}<p class="mute">Traefik di node ini ({{ traefik.container }}) tidak dipasang installer, jadi tidak bisa diperbarui dari sini.</p>
 {% else %}
-<form method="post" action="/ui/nodes/{{ node.id }}/traefik" class="fields" data-confirm="Update Traefik di {{ node.name }}?" data-detail="Traefik mati beberapa detik saat container diganti. Bila versi baru tidak jalan, agent memasang versi lama lagi. Sebelum pindah versi minor atau major, baca panduan migrasinya." data-action="Update">
+<form method="post" action="/ui/nodes/{{ node.id }}/traefik" class="fields" data-confirm="Update Traefik di {{ node.name }}?" data-detail="Traefik mati beberapa detik. Bila versi baru tidak jalan, versi lama dipasang lagi." data-action="Update">
 <div class="field"><label for="tv">Versi</label><select id="tv" name="version" aria-describedby="tv-h">
-{% for v in traefik.choices %}<option value="{{ v }}" {{ 'selected' if v == (traefik.release.patch or traefik.target) }}>{{ v }}{% if v == traefik.version %} (sekarang){% endif %}{% if v == traefik.target %} (target){% endif %}{% if v == traefik.release.patch %} (patch terbaru{% if traefik.advisories.patch %}, {{ traefik.advisories.patch }} perbaikan keamanan{% endif %}){% endif %}{% if v == traefik.release.latest %} (terbaru{% if traefik.advisories.latest %}, {{ traefik.advisories.latest }} perbaikan keamanan sejak minor target{% endif %}){% endif %}</option>
-{% endfor %}</select><p class="hint" id="tv-h">Rilis terbaru tiap minor dari GitHub. Penjelasan tiap rilis bisa dilihat lewat perintah <code>/traefik</code> di Telegram.</p></div>
-<label class="check"><input type="checkbox" name="make_target" value="true"><span>Jadikan juga target semua node<span>Node lain lalu ditandai berbeda sampai diperbarui, dan installer untuk VM baru memakai versi ini. Sebaiknya centang setelah versi ini terbukti baik di satu node.</span></span></label>
+{% for v in traefik.choices %}<option value="{{ v }}" {{ 'selected' if v == (traefik.release.patch or traefik.target) }}>{{ v }}{% if v == traefik.version %} (sekarang){% endif %}{% if v == traefik.target %} (target){% endif %}{% if v == traefik.release.patch and traefik.advisories.patch %} ({{ traefik.advisories.patch }} celah keamanan ditutup){% endif %}{% if v == traefik.release.latest and traefik.advisories.latest %} ({{ traefik.advisories.latest }} celah keamanan ditutup){% endif %}</option>
+{% endfor %}</select><p class="hint" id="tv-h">Isi tiap rilis: <code>/traefik</code> di Telegram.</p></div>
 <input type="hidden" name="action" value="update">
 <div class="actions"><button class="btn primary">Update Traefik node ini</button>{% if traefik.version and traefik.version != traefik.target and traefik.version in traefik.choices %}<button class="btn" form="traefik-target">Jadikan {{ traefik.version }} target semua node</button>{% endif %}{% if up.state in ['waiting', 'failed'] %}<button class="btn" form="traefik-cancel">Batalkan permintaan</button>{% endif %}</div>
 </form>
@@ -113,7 +112,7 @@
 <form id="traefik-cancel" method="post" action="/ui/nodes/{{ node.id }}/traefik"><input type="hidden" name="action" value="cancel"></form>{% endif %}
 </div></section>
 <details class="panel"><summary>Informasi VM</summary><div class="panel-body"><dl class="facts">
-<div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Versi Traefik</dt><dd>{{ traefik.version or '-' }}{% if traefik.target %} <span class="mute">(target {{ traefik.target }}{% for v in [traefik.release.patch, traefik.release.latest] if v %}, rilis baru {{ v }}{% endfor %})</span>{% endif %}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
+<div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
 {% for k, t in [('hostname','Hostname'),('os','Sistem operasi'),('kernel','Kernel'),('arch','Arsitektur'),('cpus','CPU'),('mem_gb','RAM (GB)'),('docker','Docker'),('http_port','Port HTTP'),('https_port','Port HTTPS')] if node.host_info.get(k) %}<div><dt>{{ t }}</dt><dd>{{ node.host_info[k] }}</dd></div>{% endfor %}
 </dl></div></details>
 <form id="hapus" method="post" action="/ui/nodes/{{ node.id }}/delete" data-confirm="Hapus node {{ node.name }}?" data-detail="{{ node.routes|length }} route ikut terhapus. Hentikan agent di VM dulu, karena agent yang masih jalan akan mendaftar lagi." data-action="Hapus node"></form>

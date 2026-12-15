@@ -302,7 +302,7 @@ def test_old_agent_gets_order_but_page_explains(client, db):
     r = client.post("/api/agent/report", json={"containers": [traefik_container()]},
                     headers={"Authorization": f"Bearer {token}"})
     assert r.json()["traefik"]["image"] == "traefik:v3.8.2"
-    assert "masih versi lama" in client.get("/ui/nodes/1").text
+    assert "belum bisa update Traefik" in client.get("/ui/nodes/1").text
 
 
 def test_installer_bundle_uses_chosen_target(client, db):

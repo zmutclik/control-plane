@@ -176,9 +176,8 @@ _OK = {
     "dns-moved": "Hostname dipindahkan. DNS menyusul dalam beberapa detik.",
     "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, kirim lagi lewat menu Sertifikat.",
     "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
-    "traefik": "Permintaan update dikirim. Agent memasangnya dalam beberapa detik sampai 1 menit; Traefik mati "
-               "sebentar saat container diganti, dan kembali ke versi lama bila versi baru tidak jalan.",
-    "traefik-target": "Target Traefik diganti. Installer untuk VM baru dan pemasangan ulang ikut memakai versi ini.",
+    "traefik": "Permintaan update dikirim ke agent.",
+    "traefik-target": "Target Traefik diganti.",
     "traefik-cancel": "Permintaan update dibatalkan.",
 }
 
@@ -305,8 +304,8 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
     # Kuncinya memuat versi, jadi setiap rilis dikabarkan sekali. Setelah target dinaikkan, hilang tanpa kabar
     if patch := release_info(db)["patch"]:
         item("warn", "Traefik", f"Traefik {patch} sudah rilis.",
-             f"Target sekarang {target()}. Biasanya berisi perbaikan keamanan. Update satu node dulu lewat tab "
-             "Pengaturan di halaman node, lalu jadikan target dan lanjutkan ke node lain.", "", "",
+             f"Target sekarang {target()}. Biasanya berisi perbaikan keamanan. Update lewat tab Pengaturan "
+             "di halaman node.", "", "",
              key=f"traefik-patch:{patch}", subject=f"traefik-target:{target()}")
     # Sertifikat
     out += cert_issues(db)

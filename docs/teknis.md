@@ -208,8 +208,8 @@ admin per node, di tab **Pengaturan** halaman node, panel **Traefik**:
 3. Container baru harus tetap jalan dan port HTTP/HTTPS-nya menjawab selama 5 detik (paling lama ditunggu 45 detik).
    Bila tidak, agent memasang container lama lagi dan melaporkan alasannya beserta log terakhir. Kegagalan itu muncul di
    Dashboard dan Telegram sampai permintaannya dibatalkan atau update berikutnya berhasil.
-4. Bila route di node itu baik, klik **Jadikan vX.Y.Z target semua node** (atau centang **Jadikan juga target** saat
-   update). Node lain lalu ditandai berbeda, dan bisa diperbarui dengan cara yang sama.
+4. Bila route di node itu baik, klik **Jadikan vX.Y.Z target semua node**. Node lain lalu ditandai berbeda, dan bisa
+   diperbarui dengan cara yang sama.
 
 Batasan:
 

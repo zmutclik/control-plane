@@ -43,7 +43,7 @@ def test_matching_node_is_quiet(client):
     report(client, register(client), [traefik(), container("whoami")])
     page = client.get("/").text
     assert "Semua baik" in page
-    assert f"<dd>{TARGET} <span" in client.get("/ui/nodes/1").text
+    assert f"<h2>Traefik {TARGET}</h2>" in client.get("/ui/nodes/1").text
 
 
 def test_old_or_stopped_traefik_is_flagged(client):
@@ -64,7 +64,7 @@ def test_new_patch_on_dashboard_new_minor_only_on_node_page(client, db):
     report(client, register(client), [traefik()])
     store(db, "v3.8.2", "v3.6.25")
     assert "Semua baik" in client.get("/").text
-    assert "rilis baru v3.8.2" in client.get("/ui/nodes/1").text
+    assert '<option value="v3.8.2"' in client.get("/ui/nodes/1").text
     store(db, "v3.8.2", "v3.6.26")
     assert "Traefik v3.6.26 sudah rilis." in client.get("/").text
 
