@@ -112,7 +112,7 @@ class Route(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     node_id: Mapped[int] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(255))
-    source: Mapped[str] = mapped_column(String(20), default="manual")  # label | manual | node (DNS node, dibuat server)
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # label | manual | node (DNS node)
     # True = sudah diedit di server; label container tidak akan menimpa lagi
     overridden: Mapped[bool] = mapped_column(Boolean, default=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -145,6 +145,11 @@ class Route(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     node: Mapped[Node] = relationship(back_populates="routes")
+
+    @property
+    def has_target(self) -> bool:
+        """False hanya untuk route DNS node yang belum diberi tujuan: DNS saja, tidak dikirim ke Traefik."""
+        return bool(self.target_url or self.container_name)
 
     @property
     def cf_target(self) -> str:

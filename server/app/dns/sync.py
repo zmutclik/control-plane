@@ -88,11 +88,9 @@ NODE_ROUTE = "dns-node"
 
 
 def ensure_node_routes(db: Session, s: Settings) -> None:
-    """Satu route DNS node (source "node") untuk tiap node yang disetujui selama CP_NODE_DNS_DOMAIN berlaku.
+    """Route DNS node untuk tiap node yang disetujui, atau hapus semuanya bila CP_NODE_DNS_DOMAIN kosong.
 
-    Hostname-nya selalu <nama-node>.<domain>; isian lain boleh diedit pengguna, tetapi route-nya tidak bisa dihapus.
-    Bawaannya tanpa tujuan, jadi hanya membuat record Pi-hole dan Cloudflare private. Bila domain dikosongkan, route-nya
-    dihapus dan record-nya ikut dihapus seperti record lama lainnya. Commit dilakukan pemanggil.
+    Hostname-nya selalu <nama-node>.<domain>. Commit dilakukan pemanggil.
     """
     from ..inventory import audit, refresh_node_config
     from ..labels import host_rule
@@ -101,24 +99,32 @@ def ensure_node_routes(db: Session, s: Settings) -> None:
     for node in db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)):
         host = node_hostname(node, domain)
         own = [r for r in node.routes if r.source == "node"]
+        keep = own[0] if host and own else None
         changed = False
-        for r in own[1:] if host else own:  # domain mati atau nama node tidak bisa dijadikan hostname
-            node.routes.remove(r)
-            audit(db, "dns-sync", "route.deleted", f"{node.name}/{r.name} (DNS node)")
-            changed = True
-        if host and not own:
-            names = {r.name for r in node.routes}
-            name = next(n for n in (NODE_ROUTE, *(f"{NODE_ROUTE}-{i}" for i in range(2, 100))) if n not in names)
+
+        for r in own:
+            if r is not keep:  # domain kosong, atau nama node tidak bisa dijadikan hostname
+                node.routes.remove(r)
+                audit(db, "dns-sync", "route.deleted", f"{node.name}/{r.name}")
+                changed = True
+
+        if host and keep is None:
+            names, name, i = {r.name for r in node.routes}, NODE_ROUTE, 1
+            while name in names:
+                i += 1
+                name = f"{NODE_ROUTE}-{i}"
             node.routes.append(Route(
                 name=name, source="node", rule=host_rule([host]), middlewares=[],
                 entrypoints=[e.strip() for e in s.default_entrypoints.split(",") if e.strip()],
                 cert_resolver=s.default_cert_resolver, dns_internal=True, dns_private=True,
             ))
-            audit(db, "dns-sync", "route.create", f"{node.name}/{name} {host} (DNS node)")
+            audit(db, "dns-sync", "route.create", f"{node.name}/{name} {host}")
             changed = True
-        elif host and own[0].rule != (rule := host_rule([host])):  # domain berubah
-            own[0].rule, changed = rule, True
-            audit(db, "dns-sync", "route.update", f"{node.name}/{own[0].name} {host} (DNS node)")
+        elif keep is not None and keep.rule != host_rule([host]):  # domain berubah
+            keep.rule = host_rule([host])
+            audit(db, "dns-sync", "route.update", f"{node.name}/{keep.name} {host}")
+            changed = True
+
         if changed:
             db.flush()
             refresh_node_config(db, node, "dns-sync")
@@ -170,7 +176,7 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
                 if not is_hostname(host):
                     log.warning("hostname %r di node %s tidak valid, DNS-nya dilewati", host, node.name)
                     continue
-                trusted = r.source != "label" or r.overridden  # route DNS node diatur lewat env server
+                trusted = r.source != "label" or r.overridden
                 if r.dns_internal and is_ip(ip_int):
                     put("pihole", node, trusted, DesiredRecord(host, ip_int))
                 if is_ip(r.cf_ip):

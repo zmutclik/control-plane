@@ -46,7 +46,7 @@ async def lifespan(_: FastAPI):
         if app_settings.purge_cloudflare(db, s):
             audit(db, "server", "cloudflare.purge", "token di database dihapus, sekarang dari CP_CLOUDFLARE_API_TOKEN")
             db.commit()
-        ensure_node_routes(db, s)  # langsung terlihat setelah CP_NODE_DNS_DOMAIN diubah, tanpa menunggu sync DNS
+        ensure_node_routes(db, s)  # tanpa menunggu sync DNS pertama
         db.commit()
     worker = DnsSyncWorker(SessionLocal, s.dns_sync_interval)
     worker.start()

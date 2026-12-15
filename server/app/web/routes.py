@@ -131,8 +131,8 @@ def route_state(r: Route) -> dict[str, str]:
         return state("", "Nonaktif", "Route dimatikan di server.")
     if node.status != "approved":
         return state("warn", "Node belum aktif", "Route dikirim setelah node disetujui atau diaktifkan lagi.")
-    if not (r.target_url or r.container_name):
-        return state("", "DNS saja", "Route ini hanya membuat record DNS. Isi tujuannya supaya hostname bisa dibuka lewat Traefik.")
+    if not r.has_target:
+        return state("", "DNS saja", "Isi tujuan supaya hostname ini bisa dibuka lewat Traefik.")
     containers = {c.name: c for c in node.containers}
     url = resolve_target(r, node, containers)
     if not url:
@@ -151,7 +151,7 @@ def route_state(r: Route) -> dict[str, str]:
 
 def host_url(r: Route, host: str) -> str:
     """Alamat yang dibuka pengguna untuk hostname route ini. Kosong bila bukan hostname biasa."""
-    if not is_hostname(host) or (r.source == "node" and not (r.target_url or r.container_name)):  # DNS saja
+    if not is_hostname(host) or (r.source == "node" and not r.has_target):
         return ""
     # Route yang dibatasi ke satu path akan 404 di "/", jadi sertakan path-nya
     paths = re.findall(r"(?<![!A-Za-z])Path(?:Prefix)?\(\s*[`\"](/[^`\"]*)[`\"]\s*\)", r.rule)
@@ -554,7 +554,7 @@ def route_edit(request: Request, route_id: int, db: Session = Depends(get_db), e
 @router.post("/ui/routes/{route_id}")
 def route_save(
     route_id: int,
-    rule: str = Form(...), target_url: str = Form(""), container_name: str = Form(""),
+    rule: str = Form(""), target_url: str = Form(""), container_name: str = Form(""),
     container_port: str = Form(""), scheme: str = Form("http"), entrypoints: str = Form(""),
     middlewares: str = Form(""), cert_resolver: str = Form(""), priority: str = Form(""),
     tls: bool = Form(False), enabled: bool = Form(False), pass_host_header: bool = Form(False),
