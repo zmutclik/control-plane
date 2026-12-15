@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""           # chat yang dilayani, pisahkan dengan koma
     backup_interval_days: int = 7        # kirim cadangan tiap N hari; 0 = hanya saat diminta
 
+    # Cek rilis Traefik di GitHub sekali sehari dan kabarkan bila ada versi baru. Tidak pernah memasang sendiri
+    traefik_release_check: bool = True
+
     @field_validator("cloudflare_api_token")
     @classmethod
     def _strip(cls, v: str) -> str:

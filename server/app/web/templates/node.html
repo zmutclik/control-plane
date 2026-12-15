@@ -21,6 +21,9 @@
 {% elif not online(node) %}
 <div class="note bad"><div><b>Agent tidak melapor.</b> Periksa di VM dengan <code>docker logs cp-agent</code>.</div></div>
 {% endif %}
+{% if traefik.problem[0] %}
+<div class="note {{ traefik.problem[0] }}"><div><b>Traefik</b> {{ traefik.problem[1] }}</div></div>
+{% endif %}
 
 <div class="tabs" role="tablist" aria-label="Bagian node" hidden>
 <button type="button" role="tab" id="t-route" data-tab="route" aria-controls="p-route">Route ({{ node.routes|length }})</button>
@@ -89,7 +92,7 @@
 <div class="actions"><button class="btn primary">Simpan</button><button class="btn danger" form="hapus">Hapus node</button></div>
 </form></div></section>
 <details class="panel"><summary>Informasi VM</summary><div class="panel-body"><dl class="facts">
-<div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
+<div><dt>Versi agent</dt><dd>{{ node.agent_version or '-' }}</dd></div><div><dt>Versi Traefik</dt><dd>{{ traefik.version or '-' }}{% if traefik.target %} <span class="mute">(target {{ traefik.target }}{% for v in [traefik.release.patch, traefik.release.latest] if v %}, rilis baru {{ v }}{% endfor %})</span>{% endif %}</dd></div><div><dt>Network Traefik</dt><dd>{{ node.docker_network or '-' }}</dd></div>
 {% for k, t in [('hostname','Hostname'),('os','Sistem operasi'),('kernel','Kernel'),('arch','Arsitektur'),('cpus','CPU'),('mem_gb','RAM (GB)'),('docker','Docker'),('http_port','Port HTTP'),('https_port','Port HTTPS')] if node.host_info.get(k) %}<div><dt>{{ t }}</dt><dd>{{ node.host_info[k] }}</dd></div>{% endfor %}
 </dl></div></details>
 <form id="hapus" method="post" action="/ui/nodes/{{ node.id }}/delete" data-confirm="Hapus node {{ node.name }}?" data-detail="{{ node.routes|length }} route ikut terhapus. Hentikan agent di VM dulu, karena agent yang masih jalan akan mendaftar lagi." data-action="Hapus node"></form>

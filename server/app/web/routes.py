@@ -28,6 +28,7 @@ from ..models import AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, u
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
+from ..traefik_version import node_problem, release_info, running_version, target, traefik_container
 from ..validate import is_hostname, is_ip
 
 # Operator boleh melihat semua halaman dan mengelola route; endpoint lain meminta require_admin
@@ -275,6 +276,14 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
                 kind = "publik" if r.cf_target == "public" else "internal"
                 item("warn", "Route", r.name, f"di {n.name}: record Cloudflare tidak dibuat karena IP {kind} node belum diisi.",
                      f"/ui/nodes/{n.id}#setelan", "Isi IP")
+    # Traefik. Versi minor baru hanya dikabarkan lewat Telegram dan halaman node, supaya tidak mengganjal terus di sini
+    for n in nodes:
+        if n.status == "approved" and _online(n) and (p := node_problem(n))[0]:
+            item(p[0], "Traefik", n.name, f"Traefik {p[1]}", f"/ui/nodes/{n.id}", "Lihat")
+    if patch := release_info(db)["patch"]:
+        item("warn", "Traefik", f"Traefik {patch} sudah rilis.",
+             f"Target sekarang {target()}. Naikkan tag image di deploy/node/docker-compose.yml, lalu jalankan ulang "
+             "installer di satu node dulu.", "", "")
     # Sertifikat
     out += cert_issues(db)
     # DNS
@@ -352,8 +361,11 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
         raise HTTPException(404)
     import yaml
     cfg = yaml.safe_dump(redact_config(node_config(db, node)), sort_keys=False, allow_unicode=True)
+    tr = traefik_container(node)
+    traefik = {"version": running_version(tr) if tr else "", "target": target(), "release": release_info(db),
+               "problem": node_problem(node) if node.status == "approved" and _online(node) else ("", "")}
     return templates.TemplateResponse(request, "node.html", {
-        "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on})
+        "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on, "traefik": traefik})
 
 
 @router.post("/ui/nodes/{node_id}")

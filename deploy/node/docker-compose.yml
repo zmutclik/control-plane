@@ -3,7 +3,9 @@
 # lalu ditulis agent ke volume yang dibaca Traefik. Yang diisi di sini hanya .env (alamat server + token).
 services:
   traefik:
-    image: traefik:v3.6
+    # Versi lengkap, supaya semua node sama. Server membaca baris ini sebagai target versi Traefik: node yang berbeda
+    # ditandai di Dashboard dan Telegram. Untuk update, naikkan tag ini lalu jalankan ulang installer di satu node dulu.
+    image: traefik:v3.6.25
     container_name: cp-traefik
     restart: unless-stopped
     # Jaringan host: Traefik memakai port 80/443 VM (ganti lewat CP_HTTP_PORT/CP_HTTPS_PORT di .env) dan bisa menghubungi container di network mana pun,

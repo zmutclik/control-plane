@@ -13,6 +13,7 @@ os.environ["CP_ENROLL_TOKEN"] = "enroll-123"
 os.environ["CP_SECRET_KEY"] = "kunci"
 os.environ["CP_PIHOLE_DOMAINS"] = "rs.local, rsud.id, rsud.go.id"
 os.environ["CP_DNS_SYNC_INTERVAL"] = "3600"
+os.environ["CP_TRAEFIK_RELEASE_CHECK"] = "false"  # tes tidak menghubungi GitHub
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

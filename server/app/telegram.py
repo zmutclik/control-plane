@@ -21,6 +21,7 @@ from .config import Settings
 from .dns import sync as dns_sync
 from .inventory import audit
 from .models import AcmeOrder, Node, utcnow
+from .traefik_version import node_problem, release_info, running_version, target, traefik_container
 
 log = logging.getLogger(__name__)
 _LAST_BACKUP = "telegram_last_backup"
@@ -73,8 +74,19 @@ def status_text(db: Session) -> str:
     out.append(f"Route bermasalah: {bad}" + (" (lihat /node)" if bad else ""))
     out.append("Sync DNS: " + ("belum jalan" if last is None else f"{len(last.errors)} error" if last.errors else "baik"))
     out.append("Sertifikat: " + ("; ".join(f"{c.name} sisa {days_left(c)} hari" for c in certs) or "baik"))
+    out.append(traefik_text(db, [n for n in active if _online(n)]))
     out.append(f"Cadangan terakhir: {_ago(_last_backup(db))}")
     return "\n".join(out)
+
+
+def traefik_text(db: Session, nodes: list[Node]) -> str:
+    rel = release_info(db)
+    off = [f"{n.name} ({running_version(c) if c.state == 'running' else 'tidak jalan'})"
+           for n in nodes if node_problem(n)[0] and (c := traefik_container(n))]
+    out = f"Traefik: target {target() or 'tidak diketahui'}, " + (f"berbeda: {', '.join(off)}" if off else "semua node sesuai")
+    if newer := [v for v in (rel["patch"], rel["latest"]) if v]:
+        out += f"; rilis baru: {', '.join(newer)}"
+    return out
 
 
 def node_text(db: Session) -> str:
@@ -85,8 +97,10 @@ def node_text(db: Session) -> str:
         state = {"pending": "menunggu persetujuan", "disabled": "dinonaktifkan"}.get(n.status) or \
             ("online" if _online(n) else "OFFLINE")
         running = sum(c.state == "running" for c in n.containers)
+        tr = traefik_container(n)
+        traefik = f", Traefik {running_version(tr) or '?'}" if tr else ""
         out.append(f"{n.name}: {state}\n  {n.effective_internal_ip or 'IP tidak diketahui'}, lapor {_ago(n.last_seen)}\n"
-                   f"  container {running} dari {len(n.containers)} jalan, route {len(n.routes)}"
+                   f"  container {running} dari {len(n.containers)} jalan, route {len(n.routes)}{traefik}"
                    + "".join(f"\n  - {p}" for p in (_problems(n) if n.status == "approved" else [])))
     return "\n\n".join(out) or "Belum ada node."
 
@@ -98,6 +112,18 @@ def conditions(db: Session) -> dict[str, tuple[str, str]]:
     out = {}
     for n in db.scalars(select(Node).where(Node.status == "approved").order_by(Node.name)):
         out[f"node:{n.id}"] = (f"Node {n.name}", "" if _online(n) else f"offline, lapor terakhir {_ago(n.last_seen)}")
+        if _online(n):  # laporan node offline sudah usang
+            out[f"traefik:{n.id}"] = (f"Traefik di node {n.name}", node_problem(n)[1])
+    # Kuncinya memuat versi, jadi setiap rilis baru dikabarkan sekali. Setelah target dinaikkan, kuncinya hilang tanpa pesan
+    rel, want = release_info(db), target()
+    if rel["patch"]:
+        out[f"traefik-patch:{rel['patch']}"] = (
+            f"Traefik {rel['patch']}", f"sudah rilis, target sekarang {want}. Biasanya berisi perbaikan keamanan. Naikkan tag "
+            "image di deploy/node/docker-compose.yml, lalu jalankan ulang installer di satu node dulu.")
+    if rel["latest"]:
+        out[f"traefik-minor:{rel['latest'].rsplit('.', 1)[0]}"] = (
+            f"Traefik {rel['latest']}", f"sudah rilis, target sekarang {want}. Baca catatan migrasinya sebelum pindah versi "
+            "minor atau major, lalu coba di satu node dulu.")
     # Yang dilihat jumlah gagalnya, karena status berganti ke "running" setiap kali dicoba lagi
     for o in db.scalars(select(AcmeOrder).order_by(AcmeOrder.id)):
         out[f"cert:{o.id}"] = (f"Sertifikat {', '.join(o.domains)}", f"gagal diminta: {o.last_error[:500]}" if o.failures else "")

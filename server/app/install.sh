@@ -173,6 +173,10 @@ main() {
   # Folder berubah: buat ulang container supaya label foldernya ikut berubah
   recreate=""
   [ -z "$old" ] || [ "$old" = "$NODE_DIR" ] || recreate=--force-recreate
+  # Tag yang sama bisa diterbitkan ulang dengan perbaikan, jadi ambil image Traefik terbaru untuk tag itu.
+  # Bila registry tidak terjangkau, image yang sudah ada tetap dipakai.
+  (cd "$NODE_DIR" && docker compose pull -q traefik </dev/null) ||
+    info "Image Traefik tidak bisa diambil, memakai yang sudah ada"
   (cd "$NODE_DIR" && docker compose up -d --build $recreate </dev/null) || die "docker compose gagal"
 
   info "Menunggu agent mendaftar"

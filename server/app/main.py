@@ -22,6 +22,7 @@ from .dns.sync import DnsSyncWorker
 from .inventory import audit
 from .models import AppSetting, Certificate
 from .telegram import TelegramBot
+from .traefik_version import ReleaseChecker
 from .web import login
 from .web import routes as web
 
@@ -51,7 +52,12 @@ async def lifespan(_: FastAPI):
     bot = TelegramBot(SessionLocal, s) if s.telegram_bot_token and s.telegram_chat_id else None
     if bot:
         bot.start()
+    releases = ReleaseChecker(SessionLocal) if s.traefik_release_check else None
+    if releases:
+        releases.start()
     yield
+    if releases:
+        releases.stop()
     if bot:
         bot.stop()
     acme.stop()

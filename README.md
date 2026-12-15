@@ -114,8 +114,8 @@ menu **Riwayat** selama 1 tahun.
 
 ## Telegram dan cadangan
 
-Bot Telegram mengabari bila ada VM yang mati, DNS gagal diperbarui, atau sertifikat Let's Encrypt gagal. Bot juga
-mengirim cadangan data secara berkala.
+Bot Telegram mengabari bila ada VM yang mati, DNS gagal diperbarui, sertifikat Let's Encrypt gagal, Traefik di VM tidak
+jalan atau versinya berbeda, dan saat ada rilis Traefik baru. Bot juga mengirim cadangan data secara berkala.
 
 1. Buat bot lewat [@BotFather](https://t.me/BotFather), lalu isi kodenya di `CP_TELEGRAM_BOT_TOKEN`.
 2. Tanyakan ID Anda ke [@userinfobot](https://t.me/userinfobot), lalu isi di `CP_TELEGRAM_CHAT_ID`.

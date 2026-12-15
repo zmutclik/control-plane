@@ -172,6 +172,20 @@ Node muncul otomatis di dashboard server.
 
 > Taruh server di belakang HTTPS (mis. Traefik di VM A) karena token dikirim di header.
 
+### Versi Traefik
+
+Tag image di `deploy/node/docker-compose.yml` (mis. `traefik:v3.6.25`) adalah versi target. Selalu tulis versi lengkap,
+supaya semua node menjalankan versi yang sama. Server membaca versi Traefik yang jalan di tiap node dari laporan agent:
+
+- Node yang versinya berbeda, atau yang Traefik-nya tidak jalan, muncul di Dashboard dan dikabarkan lewat Telegram.
+- Sekali sehari server mengecek rilis Traefik di GitHub (`CP_TRAEFIK_RELEASE_CHECK`). Patch baru di minor yang sama
+  muncul di Dashboard dan Telegram, karena biasanya berisi perbaikan keamanan. Versi minor atau major baru hanya
+  dikabarkan sekali lewat Telegram dan tampil di halaman node.
+
+Traefik tidak pernah diperbarui otomatis, karena versi yang rusak akan mematikan semua route sekaligus. Untuk update,
+naikkan tag di compose node, deploy ulang server, lalu jalankan ulang installer di satu node dulu. Bila route di node
+itu baik, lanjutkan ke node lain. Sebelum pindah minor atau major, baca catatan migrasi Traefik.
+
 ## Login
 
 Ada dua akun tetap, password-nya diatur lewat env:
@@ -202,8 +216,9 @@ Jangan isi `*` bila port 8040 bisa diakses langsung, karena alamat pengunjung ja
 | `/node` | Daftar node dan route yang bermasalah |
 | `/backup` | Kirim cadangan database sekarang |
 
-Bot juga mengabari sendiri bila node offline, sync DNS gagal, atau sertifikat Let's Encrypt gagal diminta atau
-diperpanjang. Pesan dikirim sekali setelah masalahnya bertahan sekitar 2 menit, lalu sekali lagi saat sudah normal.
+Bot juga mengabari sendiri bila node offline, sync DNS gagal, sertifikat Let's Encrypt gagal diminta atau
+diperpanjang, atau Traefik di node tidak jalan atau versinya berbeda dari target (lihat **Versi Traefik**). Pesan
+dikirim sekali setelah masalahnya bertahan sekitar 2 menit, lalu sekali lagi saat sudah normal.
 
 Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hanya untuk SQLite. File dienkripsi dengan
 `CP_SECRET_KEY`, jadi **simpan kunci itu di tempat lain**: tanpa kunci itu cadangan tidak bisa dibuka.
@@ -247,6 +262,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_NODE_DNS_DOMAIN` | kosong | DNS node seperti MagicDNS: tiap node yang disetujui mendapat `<nama-node>.<domain>` menuju IP internalnya, di Pi-hole dan Cloudflare. Kosong = mati |
 | `CP_TELEGRAM_BOT_TOKEN` / `CP_TELEGRAM_CHAT_ID` | kosong | Bot Telegram. Beberapa chat dipisah koma |
 | `CP_BACKUP_INTERVAL_DAYS` | `7` | Jarak cadangan ke Telegram. `0` = hanya saat diminta |
+| `CP_TRAEFIK_RELEASE_CHECK` | `true` | Cek rilis Traefik di GitHub sekali sehari dan kabarkan bila ada versi baru. Tidak memasang apa pun |
 
 ## Konfigurasi agent (env `CP_*`)
 
@@ -312,6 +328,7 @@ server/app/
   telegram.py      bot Telegram (status, node, peringatan, cadangan)
   installer.py     /install.sh + paket agent untuk VM baru
   traefik.py       builder dynamic config per node
+  traefik_version.py versi Traefik: target dari compose node, versi tiap node, cek rilis GitHub
   inventory.py     terima laporan agent, sinkron route label
   route_ops.py     create/edit/delete route (dipakai API & UI)
   api/agent.py     register / report / config / wait (long-poll)
