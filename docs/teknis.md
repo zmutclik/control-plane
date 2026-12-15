@@ -216,9 +216,16 @@ Jangan isi `*` bila port 8040 bisa diakses langsung, karena alamat pengunjung ja
 | `/node` | Daftar node dan route yang bermasalah |
 | `/backup` | Kirim cadangan database sekarang |
 
-Bot juga mengabari sendiri bila node offline, sync DNS gagal, sertifikat Let's Encrypt gagal diminta atau
-diperpanjang, atau Traefik di node tidak jalan atau versinya berbeda dari target (lihat **Versi Traefik**). Pesan
-dikirim sekali setelah masalahnya bertahan sekitar 2 menit, lalu sekali lagi saat sudah normal.
+Bot juga mengabarkan sendiri semua yang muncul di **Perlu perhatian** pada Dashboard: node offline atau menunggu
+persetujuan, route bermasalah, Traefik yang tidak jalan atau versinya berbeda, rilis Traefik baru (lihat **Versi
+Traefik**), sertifikat yang gagal, hampir habis, atau belum dikirim ke node, masalah DNS, dan cadangan yang terlambat.
+Supaya tidak menjadi spam:
+
+- Tiap hal dikabarkan sekali setelah bertahan sekitar 2 menit, lalu sekali lagi setelah beres selama 2 menit. Node
+  yang online sebentar-sebentar tidak memicu pesan bolak-balik.
+- Peringatan (⚠️) yang naik menjadi masalah (🔴) dikabarkan sekali lagi. Yang turun kembali tidak.
+- Semua kabar pada saat yang sama digabung dalam satu pesan. Yang dihapus atau dinonaktifkan dilupakan tanpa pesan.
+- Cadangan terjadwal yang gagal dicoba lagi tiap jam, tetapi gagalnya dikabarkan sekali.
 
 Cadangan juga dikirim tiap 7 hari, yang pertama langsung setelah bot aktif. Hanya untuk SQLite. File dienkripsi dengan
 `CP_SECRET_KEY`, jadi **simpan kunci itu di tempat lain**: tanpa kunci itu cadangan tidak bisa dibuka.

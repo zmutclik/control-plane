@@ -64,18 +64,19 @@ def cert_issues(db: Session) -> list[dict]:
     auto = {o.certificate_id: o for o in orders if o.certificate_id}
     out = []
 
-    def item(kind: str, level: str, title: str, text: str, url: str, action: str) -> None:
+    def item(kind: str, level: str, title: str, text: str, url: str, action: str, key: str, subject: str) -> None:
         out.append({"kind": kind, "level": level, "area": "Sertifikat", "title": title, "text": text, "url": url,
-                    "action": action})
+                    "action": action, "when": None, "key": key, "subject": subject, "ok": "sudah beres"})
 
+    # Yang dilihat jumlah gagalnya, karena status berganti ke "running" setiap kali dicoba lagi
     for o in orders:
-        if o.certificate_id is None and o.status == "error":
+        if o.certificate_id is None and (o.failures or o.status == "error"):
             item("problem", "bad", ", ".join(o.domains), f"gagal diminta ke Let's Encrypt: {o.last_error[:300]}",
-                 "/ui/certificates", "Lihat")
+                 "/ui/certificates", "Lihat", f"cert:{o.id}", f"order:{o.id}")
     for c in certs:
         d, order = days_left(c), auto.get(c.id)
         why, level = [], "warn"
-        if order and order.status == "error":
+        if order and (order.failures or order.status == "error"):
             why.append(f"perpanjangan otomatis gagal: {order.last_error[:300]}")
             level = "bad"
         if d < 0:
@@ -88,7 +89,7 @@ def cert_issues(db: Session) -> list[dict]:
             why.append("CA bundle belum ada, sebagian HP akan menolak")
         if why:
             item("problem", level, c.name, "; ".join(why) + ".", f"/ui/certificates/{c.id}",
-                 "Lihat" if order else "Perpanjang")
+                 "Lihat" if order else "Perpanjang", f"certificate:{c.id}", f"certificate:{c.id}")
     if certs:
         unsent: dict[int, list[Route]] = {}
         for r in db.scalars(select(Route).where(Route.enabled, Route.tls).order_by(Route.name)):
@@ -101,7 +102,7 @@ def cert_issues(db: Session) -> list[dict]:
             if rs := unsent.get(c.id):
                 where = ", ".join(f"{r.name} di {r.node.name}" for r in rs[:5]) + (" dan lainnya" if len(rs) > 5 else "")
                 item("unsent", "warn", c.name, f"Cocok untuk route {where}, tetapi belum dikirim ke node itu.",
-                     f"/ui/certificates/{c.id}", "Atur node")
+                     f"/ui/certificates/{c.id}", "Atur node", f"certificate:{c.id}:unsent", f"certificate:{c.id}")
     return out
 
 
@@ -243,24 +244,32 @@ def _backup_state(db: Session) -> dict:
 
 
 def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
-    """Semua yang perlu ditindak, dari setiap menu. Urut: bermasalah dulu, lalu peringatan."""
+    """Semua yang perlu ditindak, dari setiap menu. Urut: bermasalah dulu, lalu peringatan.
+
+    Bot Telegram mengabarkan daftar yang sama. key: tetap selama masalahnya sama, supaya dikabarkan sekali.
+    subject: bila sudah tidak ada (lihat telegram.alive), butirnya hilang tanpa kabar "sudah beres".
+    ok: kabar saat butirnya hilang.
+    """
     s = get_settings()
     out: list[dict] = []
 
-    def item(level: str, area: str, title: str, text: str, url: str, action: str, when=None) -> None:
+    def item(level: str, area: str, title: str, text: str, url: str, action: str, when=None, *, key: str,
+             subject: str = "", ok: str = "sudah beres") -> None:
         out.append({"level": level, "area": area, "title": title, "text": text, "url": url, "action": action,
-                    "when": when})
+                    "when": when, "key": key, "subject": subject, "ok": ok})
 
     # Node
     for n in nodes:
         link = f"/ui/nodes/{n.id}"
         if n.status == "pending":
             item("warn", "Node", n.name, f"({n.effective_internal_ip or 'IP tidak diketahui'}) ingin bergabung.",
-                 link, "Tinjau")
+                 link, "Tinjau", key=f"node:{n.id}:pending", subject=f"node:{n.id}", ok="sudah disetujui")
         if n.claim:
-            item("warn", "Node", n.name, "Agent lain mendaftar dengan nama ini.", link, "Tinjau")
+            item("warn", "Node", n.name, "Agent lain mendaftar dengan nama ini.", link, "Tinjau",
+                 key=f"node:{n.id}:claim", subject=f"node:{n.id}", ok="sudah ditinjau")
         if n.status == "approved" and not _online(n):
-            item("bad", "Node", n.name, "Agent tidak melapor, terakhir", link, "Lihat", when=n.last_seen)
+            item("bad", "Node", n.name, "Agent tidak melapor, terakhir", link, "Lihat", when=n.last_seen,
+                 key=f"node:{n.id}", subject=f"node:{n.id}", ok="online lagi")
     # Route di node aktif
     for n in nodes:
         if n.status != "approved":
@@ -268,51 +277,60 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
         for r in n.routes:
             st = route_state(r)
             if st["level"] == "bad":
-                item("bad", "Route", r.name, f"di {n.name}: {st['label']}. {st['help']}", f"/ui/routes/{r.id}", "Perbaiki")
+                item("bad", "Route", r.name, f"di {n.name}: {st['label']}. {st['help']}", f"/ui/routes/{r.id}",
+                     "Perbaiki", key=f"route:{r.id}", subject=f"route:{r.id}", ok="jalan lagi")
             elif r.enabled and r.dns_internal and not is_ip(n.effective_internal_ip):
                 item("warn", "Route", r.name, f"di {n.name}: record Pi-hole tidak dibuat karena IP internal node belum diketahui.",
-                     f"/ui/nodes/{n.id}#setelan", "Isi IP")
+                     f"/ui/nodes/{n.id}#setelan", "Isi IP", key=f"route:{r.id}:ip", subject=f"route:{r.id}")
             elif r.enabled and r.cf_target != "none" and s.cloudflare_dns_on and not is_ip(r.cf_ip):
                 kind = "publik" if r.cf_target == "public" else "internal"
                 item("warn", "Route", r.name, f"di {n.name}: record Cloudflare tidak dibuat karena IP {kind} node belum diisi.",
-                     f"/ui/nodes/{n.id}#setelan", "Isi IP")
+                     f"/ui/nodes/{n.id}#setelan", "Isi IP", key=f"route:{r.id}:ip", subject=f"route:{r.id}")
     # Traefik. Versi minor baru hanya dikabarkan lewat Telegram dan halaman node, supaya tidak mengganjal terus di sini
     for n in nodes:
         if n.status == "approved" and _online(n) and (p := node_problem(n))[0]:
-            item(p[0], "Traefik", n.name, f"Traefik {p[1]}", f"/ui/nodes/{n.id}", "Lihat")
+            # Laporan node offline sudah usang, jadi butir ini hilang tanpa kabar saat node offline
+            item(p[0], "Traefik", n.name, f"Traefik {p[1]}", f"/ui/nodes/{n.id}", "Lihat", key=f"traefik:{n.id}",
+                 subject=f"node-online:{n.id}", ok="Traefik-nya sudah sesuai")
+    # Kuncinya memuat versi, jadi setiap rilis dikabarkan sekali. Setelah target dinaikkan, hilang tanpa kabar
     if patch := release_info(db)["patch"]:
         item("warn", "Traefik", f"Traefik {patch} sudah rilis.",
-             f"Target sekarang {target()}. Naikkan tag image di deploy/node/docker-compose.yml, lalu jalankan ulang "
-             "installer di satu node dulu.", "", "")
+             f"Target sekarang {target()}. Biasanya berisi perbaikan keamanan. Naikkan tag image di "
+             "deploy/node/docker-compose.yml, lalu jalankan ulang installer di satu node dulu.", "", "",
+             key=f"traefik-patch:{patch}", subject=f"traefik-target:{target()}")
     # Sertifikat
     out += cert_issues(db)
     # DNS
     pihole_on = bool(s.pihole_url and s.pihole_password)
     active = {"pihole": pihole_on, "cloudflare": s.cloudflare_dns_on}
     last = dns_sync.last_result
-    if last and last.errors and (pihole_on or s.cloudflare_dns_on):
-        item("bad", "DNS", "Sync DNS gagal", f"dengan {len(last.errors)} error. {last.errors[0][:200]}", "/ui/dns", "Lihat DNS")
+    for provider, label in (("cloudflare", "Cloudflare"), ("pihole", "Pi-hole")):
+        errors = [e for e in (last.errors if last else []) if e.startswith(f"[{provider}]")]
+        if errors:
+            more = f" (dan {len(errors) - 1} error lainnya)" if len(errors) > 1 else ""
+            item("bad", "DNS", f"Sync DNS {label} gagal:", errors[0][:300] + more, "/ui/dns", "Lihat DNS",
+                 key=f"dns:{provider}", ok="berhasil lagi")
     if s.dns_dry_run and (pihole_on or s.cloudflare_dns_on):
         item("warn", "DNS", "Mode simulasi aktif.", "Record belum benar-benar dibuat sampai CP_DNS_DRY_RUN=false di server.",
-             "/ui/dns", "Lihat DNS")
+             "/ui/dns", "Lihat DNS", key="dns-dry-run")
     conflicts = [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]]
     if conflicts:
         names = sorted({c.name for c in conflicts})
         item("warn", "DNS", f"{len(names)} hostname diminta lebih dari satu node",
              ", ".join(names[:5]) + (", dan lainnya" if len(names) > 5 else "") + ". Tentukan node pemiliknya.",
-             "/ui/dns", "Tinjau")
+             "/ui/dns", "Tinjau", key="dns-conflict")
     if pihole_on and (blocked := dns_sync.blocked_hostnames(db, s)):
         item("warn", "DNS", f"{len(blocked)} hostname dari label tidak didaftarkan ke Pi-hole",
              "karena domainnya tidak ada di CP_PIHOLE_DOMAINS: " + ", ".join(blocked[:5])
-             + (", dan lainnya" if len(blocked) > 5 else "") + ".", "/ui/dns", "Lihat DNS")
+             + (", dan lainnya" if len(blocked) > 5 else "") + ".", "/ui/dns", "Lihat DNS", key="dns-blocked")
     if s.node_dns_domain.strip() and not s.node_dns_zone:
         item("warn", "DNS", "DNS node mati.", "CP_NODE_DNS_DOMAIN di server bukan domain yang benar.", "/ui/dns#node-dns",
-             "Lihat DNS")
+             "Lihat DNS", key="dns-node-domain")
     # Cadangan
     if backup["late"]:
         item("warn", "Cadangan", "Cadangan otomatis terlambat.",
              f"Seharusnya dikirim tiap {backup['every']} hari lewat Telegram. Periksa log server. Terakhir",
-             "", "", when=backup["last"])
+             "", "", when=backup["last"], key="backup-late", ok="sudah terkirim lagi")
     return sorted(out, key=lambda x: x["level"] != "bad")
 
 

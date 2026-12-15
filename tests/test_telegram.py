@@ -116,10 +116,17 @@ def test_weekly_schedule(client, db, bot, tg, secret):
     db.commit()
     tg.fail = {"sendDocument"}
     bot.backup_if_due()
-    assert tg.texts()[0] == "Cadangan terjadwal gagal: sendDocument: ditolak"
+    assert tg.texts()[0] == "🔴 [Cadangan] Cadangan terjadwal gagal: sendDocument: ditolak"
     n = len(tg.calls)
     bot.backup_if_due()  # tidak langsung diulang
     assert len(tg.calls) == n
+    bot._retry_at = 0
+    bot.backup_if_due()  # dicoba lagi, tetapi gagalnya tidak dikabarkan lagi
+    assert tg.count("sendDocument") == 6 and len(tg.texts()) == 2
+    tg.fail = set()
+    bot._retry_at = 0
+    bot.backup_if_due()
+    assert not bot._backup_failed
 
 
 def test_one_unreachable_chat_does_not_cause_resend(client, bot, secret):
@@ -191,15 +198,18 @@ def test_alert_node_offline_once_and_recovery(client, db, bot, tg, clock):
     assert tg.texts() == []  # belum cukup lama
     clock[0] += 61
     bot.send_alerts()
-    assert tg.texts() == ["⚠️ Node vm-a offline, lapor terakhir 2 jam lalu"] * 2  # dua chat
+    assert tg.texts() == ["🔴 [Node] <b>vm-a</b> Agent tidak melapor, terakhir 2 jam lalu"] * 2  # dua chat
 
     restarted = TelegramBot(SessionLocal, Settings(telegram_bot_token=TOKEN, telegram_chat_id="42"), bot.http)
     wait_alerts(restarted, clock)
     assert len(tg.texts()) == 2  # tidak terulang setelah restart
     set_seen(db, 0)
     restarted.send_alerts()
+    assert len(tg.texts()) == 2  # pulihnya juga harus bertahan dulu
+    clock[0] += 121
     restarted.send_alerts()
-    assert tg.texts()[2:] == ["✅ Node vm-a sudah normal lagi"]
+    restarted.send_alerts()
+    assert tg.texts()[2:] == ["✅ [Node] <b>vm-a</b> online lagi."]
 
 
 def test_short_outage_is_silent(client, db, bot, tg, clock):
@@ -226,13 +236,13 @@ def test_alert_dns_per_provider(client, bot, tg, clock, monkeypatch):
     bad.errors = ["[pihole] a.rs.local: timeout"]
     monkeypatch.setattr(dns_sync, "last_result", bad)
     wait_alerts(bot, clock)
-    assert tg.texts()[0] == "⚠️ Sync DNS Pi-hole gagal:\n[pihole] a.rs.local: timeout"
+    assert tg.texts()[0] == "🔴 [DNS] <b>Sync DNS Pi-hole gagal:</b> [pihole] a.rs.local: timeout"
     monkeypatch.setattr(dns_sync, "last_result", None)  # server restart, sync pertama belum jalan
     wait_alerts(bot, clock)
     assert len(tg.texts()) == 2
     monkeypatch.setattr(dns_sync, "last_result", dns_sync.SyncResult(dry_run=False))
-    bot.send_alerts()
-    assert tg.texts()[2] == "✅ Sync DNS Pi-hole sudah normal lagi"
+    wait_alerts(bot, clock)
+    assert tg.texts()[2] == "✅ [DNS] Sudah beres: <b>Sync DNS Pi-hole gagal</b>"
 
 
 def test_alert_certificate_stays_while_retrying(client, db, bot, tg, clock):
@@ -240,15 +250,15 @@ def test_alert_certificate_stays_while_retrying(client, db, bot, tg, clock):
     db.add(order)
     db.commit()
     wait_alerts(bot, clock)
-    assert tg.texts()[0] == "⚠️ Sertifikat *.rs.id gagal diminta: ditolak"
+    assert tg.texts()[0] == "🔴 [Sertifikat] <b>*.rs.id</b> gagal diminta ke Let&#x27;s Encrypt: ditolak"
     order.status = "running"
     db.commit()
     bot.send_alerts()
     assert len(tg.texts()) == 2
     order.status, order.failures = "issued", 0
     db.commit()
-    bot.send_alerts()
-    assert tg.texts()[2] == "✅ Sertifikat *.rs.id sudah normal lagi"
+    wait_alerts(bot, clock)
+    assert tg.texts()[2] == "✅ [Sertifikat] <b>*.rs.id</b> sudah beres."
 
 
 def test_unsent_alert_is_retried(client, db, bot, tg, clock):
@@ -260,3 +270,29 @@ def test_unsent_alert_is_retried(client, db, bot, tg, clock):
     bot.send_alerts()
     bot.send_alerts()
     assert len(tg.texts()) == 2
+
+
+def test_alert_pending_node(client, bot, tg, clock, monkeypatch):
+    """Isi Dashboard ikut dikabarkan: di sini node yang menunggu persetujuan."""
+    monkeypatch.setattr(get_settings(), "auto_approve", False)
+    register(client, "vm-b")
+    wait_alerts(bot, clock)
+    assert tg.texts()[0].startswith("⚠️ [Node] <b>vm-b</b> (")
+    assert tg.texts()[0].endswith("ingin bergabung.")
+
+
+def test_flapping_is_silent_and_deleted_node_is_forgotten(client, db, bot, tg, clock):
+    report(client, register(client, "vm-a"), [])
+    set_seen(db, 2)
+    wait_alerts(bot, clock)
+    assert len(tg.texts()) == 2
+    for hours in (0, 2, 0, 2):  # online sebentar-sebentar: tidak ada kabar "online lagi"
+        set_seen(db, hours)
+        bot.send_alerts()
+        clock[0] += 90
+    assert len(tg.texts()) == 2
+    db.delete(db.get(Node, 1))
+    db.commit()
+    wait_alerts(bot, clock)
+    assert len(tg.texts()) == 2
+

@@ -103,17 +103,24 @@ def test_telegram_reports_versions_once(client, db, bot, tg, clock):  # noqa: F8
     wait_alerts(bot, clock)
     assert len(tg.texts()) == 2  # satu pesan, ke dua chat
     msg = tg.texts()[0]
-    assert "⚠️ Traefik di node vm-a versi v3.6.20, target v3.6.25" in msg
-    assert "⚠️ Traefik v3.6.26 sudah rilis, target sekarang v3.6.25" in msg
-    assert "⚠️ Traefik v3.8.2 sudah rilis" in msg and "v3.7.22" not in msg
+    assert "⚠️ [Traefik] <b>vm-a</b> Traefik versi v3.6.20, target v3.6.25" in msg
+    assert "⚠️ [Traefik] <b>Traefik v3.6.26 sudah rilis.</b> Target sekarang v3.6.25" in msg
+    assert "⚠️ [Traefik] <b>Traefik v3.8.2 sudah rilis.</b>" in msg and "v3.7.22" not in msg
 
     store(db, "v3.8.3", "v3.6.26")  # patch baru di minor yang sudah dikabarkan: diam
     wait_alerts(bot, clock)
     assert len(tg.texts()) == 2
 
+    report(client, token, [traefik("v3.6.20", state="exited")])  # peringatan menjadi masalah: dikabarkan lagi
+    wait_alerts(bot, clock)
+    assert tg.texts()[2].startswith("🔴 [Traefik] <b>vm-a</b> Traefik tidak jalan")
+    report(client, token, [traefik("v3.6.20")])  # kembali menjadi peringatan: diam
+    wait_alerts(bot, clock)
+    assert len(tg.texts()) == 4
+
     report(client, token, [traefik()])
-    bot.send_alerts()
-    assert tg.texts()[2] == "✅ Traefik di node vm-a sudah normal lagi"
+    wait_alerts(bot, clock)
+    assert tg.texts()[4] == "✅ [Traefik] <b>vm-a</b> Traefik-nya sudah sesuai."
 
     bot.handle({"update_id": 1, "message": {"chat": {"id": 42}, "text": "/status"}})
     bot.handle({"update_id": 2, "message": {"chat": {"id": 42}, "text": "/node"}})
