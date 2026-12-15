@@ -123,7 +123,7 @@ cadangan data secara berkala.
 2. Tanyakan ID Anda ke [@userinfobot](https://t.me/userinfobot), lalu isi di `CP_TELEGRAM_CHAT_ID`.
 3. Jalankan lagi `docker compose up -d`, buka chat bot Anda, lalu tekan **Start**.
 
-Perintah yang tersedia: `/status`, `/node`, dan `/backup`.
+Perintah yang tersedia: `/status`, `/node`, `/backup`, dan `/traefik`.
 
 Untuk memulihkan data, login sebagai `admin`, buka menu **Cadangan**, lalu unggah file dari Telegram. Di server baru,
 isi dulu `CP_SECRET_KEY` dengan kunci yang lama. Matikan server lama sebelum pindah.

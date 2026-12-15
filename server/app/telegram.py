@@ -22,7 +22,7 @@ from .config import Settings
 from .dns import sync as dns_sync
 from .inventory import audit
 from .models import AcmeOrder, Certificate, Node, utcnow
-from .traefik_version import node_problem, release_info, running_version, target, traefik_container
+from .traefik_version import SEVERITY, explain, node_problem, release_info, running_version, target, traefik_container
 
 log = logging.getLogger(__name__)
 _LAST_BACKUP = "telegram_last_backup"
@@ -33,7 +33,9 @@ COMMANDS = {
     "status": "Ringkasan server, node, DNS, dan sertifikat",
     "node": "Daftar node dan route yang bermasalah",
     "backup": "Kirim cadangan database sekarang",
+    "traefik": "Rilis Traefik yang lebih baru dan kenapa perlu update",
 }
+_NOTES_MAX = 2800  # karakter catatan rilis per peringatan, supaya satu pesan tetap di bawah batas Telegram
 
 
 class TelegramError(RuntimeError):
@@ -90,6 +92,97 @@ def traefik_text(db: Session, nodes: list[Node]) -> str:
     return out
 
 
+def _link(url: str, text: str) -> str:
+    return f'<a href="{escape(url)}">{escape(text)}</a>' if url else escape(text)
+
+
+def _bullets(items: list[str], limit: int) -> list[str]:
+    out = [f"• {escape(i[:200])}" for i in items[:limit]]
+    return out + ([f"• … dan {len(items) - limit} lainnya"] if len(items) > limit else [])
+
+
+def _advisories_html(advs: list[dict], head: str, limit: int) -> list[str]:
+    if not advs:
+        return []
+    count: dict[str, int] = {}
+    for a in advs:
+        label = SEVERITY.get(a.get("severity", ""), "")
+        count[label] = count.get(label, 0) + 1
+    levels = ", ".join(f"{n} {k}" for k, n in count.items() if k) + \
+        (f", {count['']} belum dicek" if count.get("") and len(count) > 1 else "")
+    out = [f"🔒 <b>{len(advs)} celah keamanan {head}</b>" + (f" ({levels})" if levels else "") + ":"]
+    shown = [a for a in advs if not a["unused"]][:limit] or advs[:limit]
+    for a in shown:
+        sev = SEVERITY.get(a.get("severity", ""), "")
+        out.append(f"• {_link(a['url'], sev or a['id'])}: {escape(a.get('summary') or a['id'])}")
+    if rest := len(advs) - len(shown):
+        unused = sum(a["unused"] for a in advs if a not in shown)
+        out.append(f"• … dan {rest} lainnya" + (f" ({unused} untuk fitur yang tidak dipakai node: Kubernetes, "
+                                                 "plugin, provider lain)" if unused else ""))
+    return out
+
+
+def _fit(build: Callable[[int], list[str]]) -> str:
+    """Kurangi butir per daftar sampai teksnya muat di _NOTES_MAX."""
+    for limit in (8, 5, 3, 1, 0):
+        text = "\n".join(build(limit))
+        if len(text) <= _NOTES_MAX:
+            return text
+    return text[:_NOTES_MAX].rsplit("\n", 1)[0]  # tanpa tag yang terpotong: tiap baris HTML-nya lengkap
+
+
+def patch_notes(p: dict) -> str:
+    """Isi rilis patch: celah keamanan yang ditutup, lalu perbaikan tiap rilis."""
+    def build(limit: int) -> list[str]:
+        out = ["<b>Kenapa update:</b>"] + _advisories_html(p["advisories"], "diperbaiki", max(limit, 3))
+        for v, n in p["releases"]:
+            items = n["added"] + n["fixed"]
+            out.append(f"<b>{_link(n['url'], v)}</b>" + ("" if items else ": tidak ada perubahan untuk node ini"))
+            out += _bullets(items, limit)
+            if n["hidden"]:
+                out.append(f"  ({n['hidden']} butir untuk Kubernetes/provider lain tidak ditampilkan)")
+        if migration := next((n["migration"] for _, n in reversed(p["releases"]) if n["migration"]), ""):
+            out.append(_link(migration, "Panduan migrasi"))
+        return out
+    return _fit(build) if p["releases"] else "Catatan rilisnya belum terambil; dicoba lagi pada cek berikutnya."
+
+
+def minor_notes(m: dict) -> str:
+    """Pindah minor/major: dukungan minor target, celah yang belum ditutup di sana, dan fitur baru."""
+    def build(limit: int) -> list[str]:
+        out = ["<b>Kenapa update:</b>"]
+        if m["since"] and m["releases_since"] >= 3:
+            out.append(f"{m['minor']} tidak dapat rilis lagi sejak {m['last']} ({m['since']}), sedangkan versi yang "
+                       f"lebih baru sudah {m['releases_since']} kali rilis. Kemungkinan {m['minor']} sudah tidak "
+                       "didukung, jadi perbaikan keamanan berikutnya tidak akan datang ke sana.")
+        head = f"diperbaiki di versi lebih baru, tidak di {m['minor']}"
+        out += _advisories_html(m["advisories"], head, max(limit, 3))
+        for x in m["minors"]:
+            out.append(f"<b>Fitur baru {_link(x['url'], x['minor'])}</b>"
+                       + ("" if x["added"] else ": lihat catatan rilis"))
+            out += _bullets(x["added"], limit)
+            if x["migration"]:
+                out.append(f"  Sebelum pindah, baca {_link(x['migration'], 'panduan migrasi ' + x['minor'])}.")
+        return out
+    return _fit(build)
+
+
+def traefik_notes_text(db: Session) -> str:
+    """Jawaban /traefik."""
+    info, ex = release_info(db), explain(db)
+    head = f"Traefik target {target() or 'tidak diketahui'}"
+    if info["checked"] is None:
+        return f"{head}. Rilis di GitHub belum pernah dicek (CP_TRAEFIK_RELEASE_CHECK)."
+    out = [escape(head) + f", cek rilis {_ago(info['checked'])}."]
+    if ex["patch"]:
+        out.append(f"\n⚠️ <b>Patch {ex['patch']['version']}</b>\n" + patch_notes(ex["patch"]))
+    if ex["latest"]:
+        out.append(f"\nℹ️ <b>Versi baru {ex['latest']['version']}</b>\n" + minor_notes(ex["latest"]))
+    if not (ex["patch"] or ex["latest"]):
+        out.append("Sudah versi terbaru.")
+    return "\n".join(out)
+
+
 def node_text(db: Session) -> str:
     from .web.routes import _online
 
@@ -113,12 +206,17 @@ def conditions(db: Session) -> list[dict]:
 
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
     out = attention(db, nodes, _backup_state(db))
+    ex = explain(db)
+    for c in out:
+        if c["key"].startswith("traefik-patch:") and ex["patch"]:
+            c["notes"] = patch_notes(ex["patch"])
     if latest := release_info(db)["latest"]:
         out.append({
             "level": "warn", "area": "Traefik", "title": f"Traefik {latest} sudah rilis.", "when": None, "ok": "",
             "text": f"Target sekarang {target()}. Baca catatan migrasinya sebelum pindah versi minor atau major, "
                     "lalu coba di satu node dulu.",
-            "key": f"traefik-minor:{latest.rsplit('.', 1)[0]}", "subject": f"traefik-target:{target()}"})
+            "key": f"traefik-minor:{latest.rsplit('.', 1)[0]}", "subject": f"traefik-target:{target()}",
+            "notes": minor_notes(ex["latest"]) if ex["latest"] else ""})
     return out
 
 
@@ -140,8 +238,9 @@ def alive(db: Session) -> set[str]:
 
 def alert_line(c: dict) -> str:
     when = f" {_ago(c['when'])}" if c.get("when") is not None else ""
+    notes = f"\n{c['notes']}" if c.get("notes") else ""  # HTML yang sudah di-escape
     return f"{'🔴' if c['level'] == 'bad' else '⚠️'} [{escape(c['area'])}] <b>{escape(c['title'])}</b> " \
-           f"{escape(c['text'][:1500])}{when}"
+           f"{escape(c['text'][:1500])}{when}{notes}"
 
 
 def ok_line(c: dict) -> str:
@@ -271,6 +370,17 @@ class TelegramBot(threading.Thread):
                 app_settings.put(db, _ALERTS, json.dumps(new))
                 db.commit()
 
+    def send_long(self, chat: str, text: str) -> None:
+        """Kirim HTML panjang dalam beberapa pesan, dipotong di antara baris."""
+        msg = ""
+        for line in text.split("\n"):
+            if msg and len(msg) + len(line) > 3900:
+                self.send(chat, msg, html=True)
+                msg = ""
+            msg += ("\n" if msg else "") + line
+        if msg:
+            self.send(chat, msg, html=True)
+
     def _broadcast(self, lines: list[str]) -> bool:
         """Kirim baris-baris HTML, digabung dalam pesan sebatas panjang maksimal Telegram.
 
@@ -306,6 +416,10 @@ class TelegramBot(threading.Thread):
                 self.send_backup([chat], f"telegram:{chat}")
             except (BackupError, TelegramError) as e:
                 self.send(chat, f"Cadangan gagal: {e}")
+        elif command == "traefik":
+            with self.session_factory() as db:
+                text = traefik_notes_text(db)
+            self.send_long(chat, text)
         elif command in ("status", "node"):
             with self.session_factory() as db:
                 reply = status_text(db) if command == "status" else node_text(db)

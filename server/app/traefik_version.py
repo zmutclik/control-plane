@@ -23,10 +23,14 @@ from .models import Container, Node, utcnow
 log = logging.getLogger(__name__)
 COMPOSE = Path(__file__).resolve().parents[2] / "deploy" / "node" / "docker-compose.yml"
 RELEASES_URL = "https://api.github.com/repos/traefik/traefik/releases?per_page=100"
+ADVISORY_URL = "https://api.github.com/repos/traefik/traefik/security-advisories/"
 _RELEASE = "traefik_release"
 _EVERY = timedelta(days=1)
 _RETRY = 3600  # detik, jeda setelah cek rilis gagal
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+_ADVISORIES_PER_CHECK = 30  # GitHub tanpa token membatasi 60 permintaan per jam; sisanya diambil pada cek berikutnya
+_ITEMS = 30  # butir per bagian yang disimpan dari tiap rilis
+SEVERITY = {"critical": "kritis", "high": "tinggi", "medium": "sedang", "moderate": "sedang", "low": "rendah"}
 Version = tuple[int, int, int]
 
 
@@ -104,6 +108,108 @@ def release_info(db: Session) -> dict:
     return out
 
 
+# Fitur yang tidak dipakai node: provider selain file, Kubernetes, observabilitas, plugin, dan dashboard
+_UNUSED = {"docker", "docker/swarm", "ecs", "nomad", "consul", "consulcatalog", "kv", "redis", "hub", "http",
+           "provider", "otel", "tracing", "metrics", "plugins", "webui", "api"}
+_SECTION = re.compile(r"\*\*(.+?):?\*\*:?\s*$")
+_ITEM = re.compile(r"-\s+(?:\*\*\[([^\]]+)\]\*\*\s*)?(.+)")
+_PR = re.compile(r"\s*\(\[#\d+\]\([^)]*\)[^()]*\)\s*$")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_ADVISORY = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}|CVE-\d{4}-\d+")
+
+
+def _unused(tags: list[str]) -> bool:
+    return bool(tags) and all(t.startswith("k8s") or t in _UNUSED for t in tags)
+
+
+def summarize(release: dict) -> dict:
+    """Isi catatan rilis GitHub yang berguna untuk node ini.
+
+    advisories: GHSA/CVE yang diperbaiki, added: fitur baru, fixed: perbaikan, hidden: butir untuk fitur yang tidak
+    dipakai node (Kubernetes, provider lain, dst.). Dokumentasi dan lain-lain dibuang.
+    """
+    body = str(release.get("body") or "")
+    m = re.search(r"\[migration guide\]\((https://[^)\s]+)\)", body, re.I)
+    out = {"published": str(release.get("published_at") or ""), "url": str(release.get("html_url") or ""),
+           "migration": m[1] if m else "", "advisories": [], "added": [], "fixed": [], "hidden": 0}
+    section = ""
+    for line in body.splitlines():
+        line = line.strip()
+        if (h := _SECTION.fullmatch(line)) and not line.startswith("-"):
+            name = h[1].lower()
+            section = "advisories" if "cve" in name else "added" if "enhancement" in name else \
+                "fixed" if "bug" in name else ""
+        elif section and (it := _ITEM.fullmatch(line)):
+            if section == "advisories":
+                out["advisories"] += [a for a in dict.fromkeys(_ADVISORY.findall(line)) if a not in out["advisories"]]
+                continue
+            tags = [t.strip() for t in (it[1] or "").split(",") if t.strip()]
+            if _unused(tags):
+                out["hidden"] += 1
+            else:
+                text = _LINK.sub(r"\1", _PR.sub("", it[2])).strip()
+                out[section].append((any(_unused([t]) for t in tags),
+                                     f"[{', '.join(tags)}] {text}" if tags else text))
+    for k in ("added", "fixed"):  # yang juga menyangkut fitur tidak terpakai ditaruh di belakang
+        out[k] = [t for _, t in sorted(out[k], key=lambda x: x[0])][:_ITEMS]
+    return out
+
+
+_UNUSED_TEXT = re.compile(r"kubernetes|k8s|ingress|gateway api|knative|wasm|plugin|yaegi|nomad|consul|ecs\b|etcd|redis|"
+                          r"zookeeper|docker provider|swarm|dashboard|hub\b", re.I)
+
+
+def _advisory_list(data: dict, ids: list[str]) -> list[dict]:
+    """Advisory diurutkan: yang menyangkut fitur node dulu (unused False), lalu menurut tingkat bahaya."""
+    rank = list(SEVERITY)
+    known = data.get("advisories") or {}
+    out = []
+    for a in dict.fromkeys(ids):
+        x = {"id": a, "url": f"https://github.com/traefik/traefik/security/advisories/{a}" if a.startswith("GHSA")
+             else f"https://www.cve.org/CVERecord?id={a}", **(known.get(a) or {})}
+        x["unused"] = bool(_UNUSED_TEXT.search(x.get("summary", "")))
+        out.append(x)
+    level = {k: i for i, k in enumerate(rank)}
+    return sorted(out, key=lambda x: (x["unused"], level.get(x.get("severity", ""), len(rank))))
+
+
+def explain(db: Session) -> dict:
+    """Kenapa rilis yang lebih baru dari target perlu dipasang, dari catatan rilis yang disimpan ReleaseChecker.
+
+    patch: rilis di minor yang sama sampai patch terbaru, beserta advisory yang diperbaiki.
+    latest: minor/major baru: apakah minor target sudah tidak dapat rilis lagi, advisory yang diperbaiki di versi lebih
+    baru sejak rilis terakhir minor target, dan fitur baru tiap minor.
+    """
+    data = json.loads(app_settings.get(db, _RELEASE) or "{}")
+    info, notes, cur = release_info(db), data.get("notes") or {}, parse(target())
+    out: dict = {"patch": None, "latest": None}
+    if not cur:
+        return out
+    if info["patch"]:
+        up = parse(info["patch"])
+        rels = sorted((v for v in map(parse, notes) if v and v[:2] == cur[:2] and cur < v <= up))
+        out["patch"] = {"version": info["patch"], "releases": [(fmt(v), notes[fmt(v)]) for v in rels],
+                        "advisories": _advisory_list(data, [a for v in rels for a in notes[fmt(v)]["advisories"]])}
+    if info["latest"]:
+        last = max((v for s in data.get("versions", []) if (v := parse(s)) and v[:2] == cur[:2]), default=cur)
+        since = (data.get("dates") or {}).get(fmt(last), "")
+        newer = [(v, n) for s, n in notes.items() if (v := parse(s)) and v[:2] > cur[:2]]
+        after = [(v, n) for v, n in newer if since and n["published"] > since]
+        minors: dict[tuple[int, int], dict] = {}
+        for v, n in sorted(newer):  # rilis .0 bisa sudah di luar 100 rilis terakhir; fiturnya lalu tidak diketahui
+            m = minors.setdefault(v[:2], {"minor": "v%d.%d" % v[:2], "added": [], "hidden": 0, "migration": "",
+                                          "url": "https://github.com/traefik/traefik/releases/tag/v%d.%d.0" % v[:2]})
+            m["migration"] = m["migration"] or re.sub(r"#v[\d]+$", "", n["migration"])
+            if v[2] == 0:
+                m.update(url=n["url"] or m["url"], added=n["added"], hidden=n["hidden"],
+                         migration=n["migration"] or m["migration"])
+        out["latest"] = {"version": info["latest"], "minor": "v%d.%d" % cur[:2], "last": fmt(last),
+                         "since": since[:10], "releases_since": len(after), "minors": list(minors.values()),
+                         "advisories": _advisory_list(data, [a for _, n in sorted(after, reverse=True)
+                                                             for a in n["advisories"]])}
+    return out
+
+
 def newest_per_minor(releases: list[dict]) -> list[str]:
     """Versi stabil terbaru dari tiap minor, tanpa draft dan release candidate."""
     best: dict[tuple[int, int], Version] = {}
@@ -129,8 +235,9 @@ class ReleaseChecker(threading.Thread):
     def due_in(self) -> float:
         """Detik sampai cek berikutnya. Waktu cek disimpan, jadi restart server tidak membuat GitHub dihubungi lagi."""
         with self.session_factory() as db:
-            checked = self._load(db).get("checked")
-        if not checked:
+            data = self._load(db)
+        checked = data.get("checked")
+        if not checked or "notes" not in data:  # hasil cek dari versi lama belum memuat catatan rilis
             return 0
         return max(0.0, (datetime.fromisoformat(checked) + _EVERY - utcnow()).total_seconds())
 
@@ -141,7 +248,8 @@ class ReleaseChecker(threading.Thread):
             releases = r.json()
             if not isinstance(releases, list):
                 raise ValueError("jawaban GitHub bukan daftar rilis")
-            versions, error = newest_per_minor([x for x in releases if isinstance(x, dict)]), ""
+            releases = [x for x in releases if isinstance(x, dict)]
+            versions, error = newest_per_minor(releases), ""
         except (httpx.HTTPError, ValueError) as e:
             versions, error = None, f"{type(e).__name__}: {e}"[:300]
             log.warning("cek rilis Traefik gagal: %s", error)
@@ -150,10 +258,41 @@ class ReleaseChecker(threading.Thread):
             if versions is None:
                 data["error"] = error  # hasil cek terakhir yang berhasil tetap dipakai
             else:
-                data = {"checked": utcnow().isoformat(timespec="seconds"), "versions": versions}
+                notes = self._notes(releases)
+                data = {"checked": utcnow().isoformat(timespec="seconds"), "versions": versions,
+                        "dates": {str(x["tag_name"]): str(x.get("published_at") or "") for x in releases
+                                  if str(x.get("tag_name")) in versions},
+                        "notes": notes, "advisories": self._advisories(notes, data.get("advisories") or {})}
             app_settings.put(db, _RELEASE, json.dumps(data))
             db.commit()
         return versions is not None
+
+    @staticmethod
+    def _notes(releases: list[dict]) -> dict[str, dict]:
+        """Catatan rilis stabil yang lebih baru dari target, sebagai penjelasan kenapa perlu update."""
+        cur = parse(target())
+        if not cur:
+            return {}
+        return {fmt(v): summarize(r) for r in releases
+                if (v := parse(str(r.get("tag_name", "")))) and v > cur
+                and not r.get("draft") and not r.get("prerelease")}
+
+    def _advisories(self, notes: dict[str, dict], known: dict[str, dict]) -> dict[str, dict]:
+        """Judul dan tingkat bahaya tiap advisory GHSA. Yang sudah pernah diambil tidak diambil lagi."""
+        order = sorted(notes, key=lambda v: parse(v) or (0, 0, 0), reverse=True)
+        wanted = list(dict.fromkeys(a for v in order for a in notes[v]["advisories"]))
+        out = {a: known[a] for a in wanted if a in known}
+        for a in [a for a in wanted if a not in out and a.startswith("GHSA")][:_ADVISORIES_PER_CHECK]:
+            try:
+                r = self.http.get(ADVISORY_URL + a, headers={"Accept": "application/vnd.github+json"})
+                r.raise_for_status()
+                d = r.json()
+                out[a] = {"summary": str(d.get("summary") or "")[:300], "severity": str(d.get("severity") or ""),
+                          "cve": str(d.get("cve_id") or "")}
+            except (httpx.HTTPError, ValueError, AttributeError) as e:
+                log.warning("advisory %s tidak terambil: %s", a, type(e).__name__)
+                break  # biasanya batas permintaan GitHub; dicoba lagi pada cek berikutnya
+        return out
 
     def run(self) -> None:
         while not self._halt.is_set():

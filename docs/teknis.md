@@ -189,6 +189,13 @@ supaya semua node menjalankan versi yang sama. Server membaca versi Traefik yang
 - Sekali sehari server mengecek rilis Traefik di GitHub (`CP_TRAEFIK_RELEASE_CHECK`). Patch baru di minor yang sama
   muncul di Dashboard dan Telegram, karena biasanya berisi perbaikan keamanan. Versi minor atau major baru hanya
   dikabarkan sekali lewat Telegram dan tampil di halaman node.
+- Pesan Telegram untuk rilis baru memuat alasan update, diambil dari catatan rilis GitHub: celah keamanan yang
+  diperbaiki (judul dan tingkat bahayanya dari advisory GitHub), perbaikan dan fitur baru, serta link panduan migrasi.
+  Untuk versi minor baru, pesan juga mengabarkan bila minor target sudah lama tidak dapat rilis, beserta celah yang
+  sudah diperbaiki di versi lebih baru tetapi tidak di minor target. Butir untuk fitur yang tidak dipakai node
+  (Kubernetes, provider selain file, plugin, observabilitas, dashboard) disembunyikan atau ditaruh di belakang.
+  Judul advisory diambil paling banyak 30 per cek karena batas permintaan GitHub; sisanya menyusul pada cek berikutnya.
+  Perintah `/traefik` menampilkan penjelasan yang sama kapan saja.
 
 Traefik tidak pernah diperbarui otomatis, karena versi yang rusak akan mematikan semua route sekaligus. Untuk update,
 naikkan tag di compose node, deploy ulang server, lalu jalankan ulang installer di satu node dulu. Bila route di node
@@ -223,6 +230,7 @@ Jangan isi `*` bila port 8040 bisa diakses langsung, karena alamat pengunjung ja
 | `/status` | Ringkasan server, node, DNS, dan sertifikat |
 | `/node` | Daftar node dan route yang bermasalah |
 | `/backup` | Kirim cadangan database sekarang |
+| `/traefik` | Rilis Traefik yang lebih baru dan kenapa perlu update |
 
 Bot juga mengabarkan sendiri semua yang muncul di **Perlu perhatian** pada Dashboard: node offline atau menunggu
 persetujuan, route bermasalah, Traefik yang tidak jalan atau versinya berbeda, rilis Traefik baru (lihat **Versi

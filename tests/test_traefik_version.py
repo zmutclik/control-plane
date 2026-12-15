@@ -127,3 +127,106 @@ def test_telegram_reports_versions_once(client, db, bot, tg, clock):  # noqa: F8
     status, node = tg.texts()[-2:]
     assert "Traefik: target v3.6.25, semua node sesuai; rilis baru: v3.6.26, v3.8.3" in status
     assert "Traefik v3.6.25" in node
+
+
+BODY = """**Important:** Please read the [migration guide](https://doc.traefik.io/traefik/v3.6/migrate/v3/#v3626).
+
+**CVE fixed:**
+- Advisory [GHSA-aaaa-bbbb-cccc](https://github.com/traefik/traefik/security/advisories/GHSA-aaaa-bbbb-cccc)
+- Advisory [GHSA-dddd-eeee-ffff](https://github.com/traefik/traefik/security/advisories/GHSA-dddd-eeee-ffff)
+
+**Bug fixes:**
+- **[k8s/gatewayapi]** Fix gateway thing ([#1](https://github.com/traefik/traefik/pull/1) @a)
+- **[docker, k8s/crd, middleware]** Fix shared middleware ([#2](https://github.com/traefik/traefik/pull/2) @b)
+- **[tls]** Fix [TLS](https://x) handshake <panic> ([#3](https://github.com/traefik/traefik/pull/3) @c)
+- Bump golang.org/x/net to v0.57.0 ([#4](https://github.com/traefik/traefik/pull/4) @d)
+
+**Documentation:**
+- **[tls]** Document things ([#5](https://github.com/traefik/traefik/pull/5) @e)
+"""
+
+
+def test_summarize_keeps_what_matters_for_the_node():
+    n = traefik_version.summarize({"tag_name": "v3.6.26", "body": BODY, "html_url": "https://gh/v3.6.26",
+                                   "published_at": "2026-12-01T00:00:00Z"})
+    assert n["advisories"] == ["GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff"]
+    assert n["migration"] == "https://doc.traefik.io/traefik/v3.6/migrate/v3/#v3626"
+    assert n["fixed"] == ["[tls] Fix TLS handshake <panic>", "Bump golang.org/x/net to v0.57.0",
+                          "[docker, k8s/crd, middleware] Fix shared middleware"]  # yang campur ditaruh di belakang
+    assert n["hidden"] == 1 and n["added"] == []
+
+
+def github_full(advisory_status=200):
+    calls = []
+
+    def handler(req):
+        calls.append(str(req.url))
+        if "security-advisories" in str(req.url):
+            gid = str(req.url).rsplit("/", 1)[-1]
+            return httpx.Response(advisory_status, json={"summary": f"Bug {gid[-4:]} in TLS", "severity": "high"})
+        return httpx.Response(200, json=[
+            {"tag_name": "v3.8.2", "body": "**Bug fixes:**\n- **[acme]** Bump lego", "published_at": "2026-12-10T00:00:00Z"},
+            {"tag_name": "v3.8.0", "body": "**Important:** [migration guide](https://doc.traefik.io/traefik/v3.8/migrate/v3/#v380).\n\n"
+                                           "**Enhancement:**\n- **[middleware]** Add a tap middleware\n"
+                                           "- **[k8s]** Kubernetes only\n\n**CVE fixed:**\n- Advisory GHSA-1111-2222-3333",
+             "published_at": "2026-11-01T00:00:00Z"},
+            {"tag_name": "v3.7.9", "body": "**CVE fixed:**\n- Advisory GHSA-4444-5555-6666", "published_at": "2026-10-01T00:00:00Z"},
+            {"tag_name": "v3.7.8", "body": "", "published_at": "2026-09-01T00:00:00Z"},
+            {"tag_name": "v3.6.26", "body": BODY, "html_url": "https://gh/v3.6.26", "published_at": "2026-08-01T00:00:00Z"},
+            {"tag_name": "v3.6.25", "body": "**CVE fixed:**\n- Advisory GHSA-9999-9999-9999", "published_at": "2026-07-01T00:00:00Z"},
+        ])
+    return httpx.Client(transport=httpx.MockTransport(handler)), calls
+
+
+def test_checker_stores_notes_and_advisories_once(db):
+    http, calls = github_full()
+    checker = ReleaseChecker(SessionLocal, http)
+    assert checker.check()
+    adv = [c for c in calls if "security-advisories" in c]
+    assert len(adv) == 4  # GHSA-9999 milik v3.6.25 (target) tidak diambil
+    with SessionLocal() as s:
+        ex = traefik_version.explain(s)
+    p, m = ex["patch"], ex["latest"]
+    assert p["version"] == "v3.6.26" and [v for v, _ in p["releases"]] == ["v3.6.26"]
+    assert [a["summary"] for a in p["advisories"]] == ["Bug cccc in TLS", "Bug ffff in TLS"]
+    assert (m["minor"], m["last"], m["since"], m["releases_since"]) == ("v3.6", "v3.6.26", "2026-08-01", 4)
+    assert {a["id"] for a in m["advisories"]} == {"GHSA-1111-2222-3333", "GHSA-4444-5555-6666"}
+    assert [(x["minor"], x["added"]) for x in m["minors"]] == [("v3.7", []), ("v3.8", ["[middleware] Add a tap middleware"])]
+    assert m["minors"][0]["migration"] == "" and m["minors"][1]["migration"].endswith("#v380")
+
+    assert checker.due_in() > 0
+    checker.check()  # advisory yang sudah diketahui tidak diambil lagi
+    assert len([c for c in calls if "security-advisories" in c]) == 4
+
+    with SessionLocal() as s:
+        store(s, "v3.8.2", "v3.6.26")  # hasil cek versi lama, tanpa catatan rilis: dicek ulang sekarang
+    assert checker.due_in() == 0
+
+
+def test_checker_keeps_going_when_advisories_fail(db):
+    http, calls = github_full(advisory_status=403)
+    assert ReleaseChecker(SessionLocal, http).check()
+    assert len([c for c in calls if "security-advisories" in c]) == 1  # berhenti pada kegagalan pertama
+    with SessionLocal() as s:
+        p = traefik_version.explain(s)["patch"]
+    assert [a["id"] for a in p["advisories"]] == ["GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff"]
+
+
+def test_telegram_alert_and_command_explain_why(client, db, bot, tg, clock):  # noqa: F811
+    report(client, register(client, "vm-a"), [traefik()])
+    ReleaseChecker(SessionLocal, github_full()[0]).check()
+    wait_alerts(bot, clock)
+    msg = tg.texts()[0]
+    assert "<b>Traefik v3.6.26 sudah rilis.</b>" in msg and "<b>Kenapa update:</b>" in msg
+    assert "🔒 <b>2 celah keamanan diperbaiki</b> (2 tinggi):" in msg
+    assert 'tinggi</a>: Bug cccc in TLS' in msg
+    assert "• [tls] Fix TLS handshake &lt;panic&gt;" in msg and "gateway thing" not in msg
+    assert "(1 butir untuk Kubernetes/provider lain tidak ditampilkan)" in msg
+    assert "<b>Traefik v3.8.2 sudah rilis.</b>" in msg
+    assert "v3.6 tidak dapat rilis lagi sejak v3.6.26 (2026-08-01)" in msg
+    assert "panduan migrasi v3.8</a>" in msg and "Kubernetes only" not in msg
+
+    bot.handle({"update_id": 1, "message": {"chat": {"id": 42}, "text": "/traefik"}})
+    reply = tg.texts()[-1]
+    assert reply.startswith("Traefik target v3.6.25, cek rilis") and "⚠️ <b>Patch v3.6.26</b>" in reply
+    assert "ℹ️ <b>Versi baru v3.8.2</b>" in reply
