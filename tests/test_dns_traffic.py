@@ -142,3 +142,116 @@ def test_collect_survives_provider_crash(db, monkeypatch):
     monkeypatch.setattr(traffic, "PiholeProvider", boom)
     t = traffic.collect(db, Settings(pihole_url="http://pi", pihole_password="pw", cloudflare_api_token=""))
     assert t["pihole"] == {"error": "timeout"} and t["cloudflare"] is None
+
+
+# ---------- log harian ----------
+from datetime import date, datetime, timedelta, timezone  # noqa: E402
+
+from app.models import DnsTrafficDay  # noqa: E402
+from app.web import chart  # noqa: E402
+
+WIB = timezone(timedelta(hours=7))
+NOW = datetime(2026, 12, 15, 10, 0, tzinfo=WIB).timestamp()  # 15 Des, jam 10 WIB
+
+
+class FakePihole:
+    """Pi-hole dengan data sejak 13 Des: 1.000 query per hari, 100 di antaranya untuk app.rs.local."""
+
+    def __init__(self):
+        self.calls = []
+
+    def disk_total(self, since, until):
+        self.calls.append(("total", since))
+        return 1000 if since >= datetime(2026, 12, 13, tzinfo=WIB).timestamp() else 0
+
+    def query_count(self, domain, since, until=None, disk=False):
+        assert disk and until - since == 86400
+        self.calls.append((domain, since))
+        return 100 if domain == "app.rs.local" else 0
+
+
+def _rows(db):
+    return {(r.day, r.provider, r.name): (r.count, r.complete) for r in db.query(DnsTrafficDay)}
+
+
+def test_log_pihole_backfills_then_only_today(db):
+    db.add(DnsRecord(provider="pihole", name="app.rs.local", type="A", content="10.0.0.11"))
+    db.commit()
+    s, pi = Settings(traffic_keep_days=92), FakePihole()
+    assert traffic.log_days(db, s, pi, None, now=NOW) == {}
+    rows = _rows(db)
+    assert rows[(date(2026, 12, 15), "pihole", "")] == (1000, False)  # hari ini masih berjalan
+    assert rows[(date(2026, 12, 13), "pihole", "app.rs.local")] == (100, True)
+    assert (date(2026, 12, 12), "pihole", "") not in rows  # sebelum Pi-hole punya data: berhenti, tidak disimpan 0
+    # 14 Des dihitung dari 00.00 WIB, bukan UTC
+    assert ("total", datetime(2026, 12, 14, tzinfo=WIB).timestamp()) in pi.calls
+
+    pi.calls.clear()
+    traffic.log_days(db, s, pi, None, now=NOW + 3600)
+    assert {c[1] for c in pi.calls} <= {datetime(2026, 12, 15, tzinfo=WIB).timestamp(),
+                                        datetime(2026, 12, 12, tzinfo=WIB).timestamp()}  # hari lengkap tidak ditanya lagi
+
+
+def test_log_drops_days_older_than_keep(db):
+    db.add(DnsTrafficDay(day=date(2026, 9, 1), provider="pihole", name="", count=5, complete=True))
+    db.commit()
+    traffic.log_days(db, Settings(traffic_keep_days=92), FakePihole(), None, now=NOW)
+    assert (date(2026, 9, 1), "pihole", "") not in _rows(db)
+
+
+def test_log_cloudflare_stops_at_retention(db, monkeypatch):
+    monkeypatch.setattr(traffic, "_cf_skip", None)
+    db.add(DnsRecord(provider="cloudflare", name="antrian.rsud.go.id", type="A", content="203.0.113.5"))
+    db.commit()
+    asked = []
+
+    def handler(req):
+        path = req.url.path.removeprefix("/client/v4")
+        if path == "/zones":
+            return httpx.Response(200, json={"success": True, "result": [{"name": "rsud.go.id", "id": "Z1"}], "result_info": {}})
+        v = json.loads(req.content)["variables"]
+        asked.append(v["since"])
+        if v["since"] < "2026-12-11T17":
+            return httpx.Response(200, json={"data": None, "errors": [{"message": "cannot request data older than 3 days"}]})
+        return httpx.Response(200, json={"data": {"viewer": {"zones": [{"total": [{"count": 50}],
+                                         "names": [{"count": 40, "dimensions": {"queryName": "antrian.rsud.go.id"}}]}]}}})
+
+    cf = CloudflareProvider("T", client=httpx.Client(base_url="https://api.cloudflare.com/client/v4", transport=httpx.MockTransport(handler)))
+    assert traffic.log_days(db, Settings(traffic_keep_days=92), None, cf, now=NOW) == {}
+    rows = _rows(db)
+    assert rows[(date(2026, 12, 12), "cloudflare", "antrian.rsud.go.id")] == (40, True)
+    assert rows[(date(2026, 12, 15), "cloudflare", "")] == (50, False)
+    assert asked[0] == "2026-12-14T17:00:00Z" and asked[-1] == "2026-12-10T17:00:00Z"  # 15 Des WIB, lalu mundur
+    asked.clear()
+    traffic.log_days(db, Settings(traffic_keep_days=92), None, cf, now=NOW + 3600)
+    assert asked == ["2026-12-14T17:00:00Z"]  # hanya hari ini; hari di luar retensi tidak dicoba lagi
+
+
+def test_chart_geometry():
+    pts = [{"day": date(2026, 11, 29) + timedelta(days=i), "count": c, "complete": i < 3}
+           for i, c in enumerate([None, 0, 1500, 900])]
+    c = chart.bars(pts)
+    assert c["total"] == 2400 and c["days"] == 2 and c["avg"] == 750 and c["peak_label"] == "1 Des"
+    assert [t["label"] for t in c["yticks"]] == ["0", "500", "1 rb", "1,5 rb"]
+    assert c["bars"][0]["missing"] and not c["bars"][1]["path"] and c["bars"][3]["partial"]
+    assert c["bars"][3]["label"] == "2 Des 2026: 900 query (hari ini, masih bertambah)"
+    assert [t["label"] for t in c["xticks"]] == ["1 Des"]
+    assert chart.singkat(3_400_000) == "3,4 jt"
+
+
+def test_traffic_page_daily_chart_and_host_filter(client, db, monkeypatch):
+    _records(db)
+    today = datetime.now(WIB).date()
+    db.add_all([DnsTrafficDay(day=today - timedelta(days=1), provider="pihole", name="", count=8000, complete=True),
+                DnsTrafficDay(day=today, provider="pihole", name="", count=2000, complete=False),
+                DnsTrafficDay(day=today - timedelta(days=1), provider="pihole", name="app.rs.local", count=321, complete=True)])
+    db.commit()
+    monkeypatch.setattr(get_settings(), "pihole_url", "http://pi")
+    monkeypatch.setattr(get_settings(), "pihole_password", "pw")
+    monkeypatch.setattr(traffic, "PiholeProvider", lambda *a, **k: make_pihole())
+    page = client.get("/ui/dns/traffic").text
+    assert "Harian, 92 hari terakhir" in page and "<svg" in page and "10.000</b> query" in page
+    assert "(hari ini, masih bertambah)" in page and "00.00 UTC+7" in page
+    page = client.get("/ui/dns/traffic?host=app.rs.local").text
+    assert "Query app.rs.local ke Pi-hole." in page and "321" in page
+    assert "Semua query yang masuk" not in client.get("/ui/dns/traffic?host=bukan-milik-kita.com").text.split("Harian")[0]

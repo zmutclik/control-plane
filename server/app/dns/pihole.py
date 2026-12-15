@@ -98,10 +98,19 @@ class PiholeProvider:
             "clients": self._req("GET", "/api/stats/top_clients", params={"count": top}).json().get("clients", []),
         }
 
-    def query_count(self, domain: str, since: int) -> int:
-        """Jumlah query untuk satu nama persis sejak unix time `since`."""
-        data = self._req("GET", "/api/queries", params={"domain": domain, "from": since, "length": 1}).json()
-        return int(data.get("recordsFiltered") or 0)
+    def query_count(self, domain: str, since: float, until: float | None = None, disk: bool = False) -> int:
+        """Jumlah query untuk satu nama persis. disk=True membaca database jangka panjang (bawaan 91 hari)."""
+        params = {"domain": domain, "from": int(since), "length": 1}
+        if until is not None:
+            params["until"] = int(until)
+        if disk:
+            params["disk"] = "true"
+        return int(self._req("GET", "/api/queries", params=params).json().get("recordsFiltered") or 0)
+
+    def disk_total(self, since: float, until: float) -> int:
+        """Semua query dalam rentang waktu, dari database jangka panjang."""
+        data = self._req("GET", "/api/stats/database/summary", params={"from": int(since), "until": int(until)}).json()
+        return int(data.get("sum_queries") or 0)
 
     def close(self) -> None:
         try:

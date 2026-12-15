@@ -9,14 +9,15 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..config import Settings
-from ..models import DnsRecord
-from .cloudflare import CloudflareProvider
+from ..models import DnsRecord, DnsTrafficDay
+from .cloudflare import CloudflareError, CloudflareProvider
 from .pihole import PiholeProvider
 
 log = logging.getLogger(__name__)
@@ -118,3 +119,162 @@ def collect(db: Session, s: Settings, refresh: bool = False) -> dict:
         res["hosts"] = sorted(set(hosts["pihole"]) | set(hosts["cloudflare"]))
         _cache = (time.monotonic(), key, res)
         return res
+
+
+# ---------- log harian ----------
+LOG_EVERY = 3600       # hari ini diperbarui tiap jam
+CF_LAG = 3600          # analytics Cloudflare bisa terlambat; hari dianggap selesai 1 jam setelah lewat
+PIHOLE_LAG = 120       # Pi-hole menulis ke disk tiap menit
+_cf_skip: tuple[date, float] | None = None  # hari ini dan sebelumnya ditolak Cloudflare (di luar retensi), diingat 24 jam
+
+
+def _tz(s: Settings) -> timezone:
+    return timezone(timedelta(hours=s.traffic_utc_offset))
+
+
+def _bounds(d: date, tz: timezone) -> tuple[float, float]:
+    start = datetime(d.year, d.month, d.day, tzinfo=tz).timestamp()
+    return start, start + 86400
+
+
+def _days(s: Settings, now: float) -> list[date]:
+    """Hari yang disimpan, terbaru dulu."""
+    today = datetime.fromtimestamp(now, _tz(s)).date()
+    return [today - timedelta(days=i) for i in range(max(1, s.traffic_keep_days))]
+
+
+def _put(db: Session, have: dict, d: date, provider: str, name: str, count: int, complete: bool) -> None:
+    row = have.get((d, provider, name))
+    if row is None:
+        row = have[(d, provider, name)] = DnsTrafficDay(day=d, provider=provider, name=name)
+        db.add(row)
+    row.count, row.complete = count, complete
+
+
+def _log_pihole(db: Session, p: PiholeProvider, s: Settings, have: dict, names: list[str], now: float) -> int:
+    done = 0
+    for i, d in enumerate(_days(s, now)):
+        missing = [n for n in names if not getattr(have.get((d, "pihole", n)), "complete", False)]
+        if not missing:
+            continue
+        start, end = _bounds(d, _tz(s))
+        total = p.disk_total(start, end)
+        if total == 0 and i > 0:
+            break  # jaringan yang dipakai tidak pernah sepi sehari penuh: Pi-hole belum punya data sejauh ini
+        complete = end + PIHOLE_LAG <= now
+        for n in missing:
+            _put(db, have, d, "pihole", n, total if n == "" else p.query_count(n, start, end, disk=True), complete)
+        db.commit()
+        done += 1
+    return done
+
+
+def _log_cloudflare(db: Session, p: CloudflareProvider, s: Settings, have: dict, hosts: list[str], now: float) -> int:
+    global _cf_skip
+    names = [""] + hosts
+    zones: dict[str, list[str]] = {}
+    for h in hosts:
+        if zid := p.zone_for(h):
+            zones.setdefault(zid, []).append(h)
+    if not zones:
+        return 0
+    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    days = _days(s, now)
+    done = 0
+    for d in days:
+        if _cf_skip and d <= _cf_skip[0] and now - _cf_skip[1] < 86400:
+            break
+        if all(getattr(have.get((d, "cloudflare", n)), "complete", False) for n in names):
+            continue
+        start, end = _bounds(d, _tz(s))
+        total, counts, cut = 0, {}, False
+        try:
+            for zid in zones:
+                t, top = p.dns_analytics(zid, iso(start), iso(min(end, now)))
+                total += t
+                counts.update(top)
+                cut = cut or len(top) >= 1000
+        except CloudflareError as e:
+            if d != days[0]:  # hari lama ditolak: biasanya di luar masa simpan paket Cloudflare
+                _cf_skip = (d, now)
+                log.info("trafik Cloudflare %s dan sebelumnya tidak tersedia: %s", d, e)
+                break
+            raise
+        complete = end + CF_LAG <= now
+        _put(db, have, d, "cloudflare", "", total, complete)
+        for h in hosts:
+            if h in counts or not cut:
+                _put(db, have, d, "cloudflare", h, counts.get(h, 0), complete)
+        db.commit()
+        done += 1
+    return done
+
+
+def log_days(db: Session, s: Settings, pihole: PiholeProvider | None, cloudflare: CloudflareProvider | None,
+             now: float | None = None) -> dict[str, str]:
+    """Isi hari yang belum lengkap, hari ini selalu diperbarui. Return {penyedia: error}."""
+    now = time.time() if now is None else now
+    days = _days(s, now)
+    db.execute(delete(DnsTrafficDay).where(DnsTrafficDay.day < days[-1]))
+    db.commit()
+    hosts = _hostnames(db)
+    have = {(r.day, r.provider, r.name): r for r in db.scalars(select(DnsTrafficDay))}
+    errors = {}
+    for name, provider, fn, names in (("pihole", pihole, _log_pihole, [""] + hosts["pihole"]),
+                                      ("cloudflare", cloudflare, _log_cloudflare, hosts["cloudflare"])):
+        if provider is None:
+            continue
+        try:
+            fn(db, provider, s, have, names, now)
+        except Exception as e:  # noqa: BLE001 - dicoba lagi pada putaran berikutnya
+            db.rollback()
+            have = {(r.day, r.provider, r.name): r for r in db.scalars(select(DnsTrafficDay))}
+            log.warning("log trafik %s gagal: %s", name, e)
+            errors[name] = _err(e)
+    return errors
+
+
+def daily(db: Session, s: Settings, name: str = "", now: float | None = None) -> dict[str, list[dict]]:
+    """{penyedia: [{"day", "count" (None = tidak ada data), "complete"}]} dari yang terlama sampai hari ini."""
+    days = list(reversed(_days(s, time.time() if now is None else now)))
+    rows = db.scalars(select(DnsTrafficDay).where(DnsTrafficDay.name == name, DnsTrafficDay.day >= days[0]))
+    got = {(r.provider, r.day): r for r in rows}
+    out = {}
+    for provider in ("pihole", "cloudflare"):
+        out[provider] = [{"day": d, "count": got[(provider, d)].count if (provider, d) in got else None,
+                          "complete": got[(provider, d)].complete if (provider, d) in got else True} for d in days]
+    return out
+
+
+class TrafficLogger(threading.Thread):
+    """Mencatat trafik harian tiap jam. Hari yang sudah lengkap tidak ditanyakan lagi."""
+
+    def __init__(self, session_factory: Callable[[], Session], settings: Settings):
+        super().__init__(daemon=True, name="dns-traffic")
+        self.session_factory, self.s = session_factory, settings
+        self._halt = threading.Event()
+
+    def run_once(self) -> None:
+        s = self.s
+        pihole = PiholeProvider(s.pihole_url, s.pihole_password, verify_tls=s.pihole_verify_tls) \
+            if s.pihole_url and s.pihole_password else None
+        cloudflare = CloudflareProvider(s.cloudflare_api_token) if s.cloudflare_api_token else None
+        try:
+            with self.session_factory() as db:
+                log_days(db, s, pihole, cloudflare)
+        finally:
+            for p in (pihole, cloudflare):
+                if p:
+                    p.close()
+
+    def run(self) -> None:
+        self._halt.wait(30)  # beri waktu server selesai start
+        while not self._halt.is_set():
+            try:
+                self.run_once()
+            except Exception as e:  # noqa: BLE001 - database sibuk dan sejenisnya
+                log.warning("log trafik DNS: %s", type(e).__name__)
+            self._halt.wait(LOG_EVERY)
+
+    def stop(self) -> None:
+        self._halt.set()

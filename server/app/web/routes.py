@@ -31,6 +31,7 @@ from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
 from ..traefik_version import node_problem, release_info, running_version, target, traefik_container
 from ..validate import is_hostname, is_ip
+from . import chart
 
 # Operator boleh melihat semua halaman dan mengelola route; endpoint lain meminta require_admin
 def _request_db(request: Request, db: Session = Depends(get_db)) -> None:
@@ -190,7 +191,7 @@ def days_left(c: Certificate) -> int:
 
 _STATIC = Path(__file__).parent / "static"
 templates.env.filters["route_state"] = route_state
-templates.env.filters["angka"] = lambda n: "-" if n is None else f"{n:,}".replace(",", ".")
+templates.env.filters["angka"] = chart.angka
 # Nama perubahan di Riwayat, dipakai juga ringkasan di Dashboard
 AUDIT_NAMES = {
     "login.failed": "Login gagal", "node.register": "Node mendaftar", "node.reregister": "Node mendaftar ulang",
@@ -777,18 +778,21 @@ def _node_dns(db: Session) -> dict:
 
 
 @router.get("/ui/dns/traffic")
-def dns_traffic_page(request: Request, db: Session = Depends(get_db), refresh: bool = False):
+def dns_traffic_page(request: Request, db: Session = Depends(get_db), refresh: bool = False, host: str = ""):
+    s = get_settings()
+    t = dns_traffic.collect(db, s, refresh=refresh)
+    host = host if host in t["hosts"] else ""
     if refresh:  # tombol "Muat ulang": ambil baru, lalu kembali ke alamat tanpa ?refresh supaya F5 tidak mengulanginya
-        dns_traffic.collect(db, get_settings(), refresh=True)
-        return _back("/ui/dns/traffic")
-    t = dns_traffic.collect(db, get_settings())
+        return _back("/ui/dns/traffic" + (f"?host={quote(host)}" if host else ""))
     local = (t["pihole"] or {}).get("hosts", {})
     public = (t["cloudflare"] or {}).get("hosts", {})
     rows = [{"name": h, "local": local.get(h), "public": public.get(h), "in_local": h in local, "in_public": h in public}
             for h in t["hosts"]]
     rows.sort(key=lambda r: (-((r["local"] or 0) + (r["public"] or 0)), r["name"]))
+    series = dns_traffic.daily(db, s, host)
     return templates.TemplateResponse(request, "dns_traffic.html", {
-        "t": t, "rows": rows, "urls": _host_urls(db), "s": get_settings()})
+        "t": t, "rows": rows, "urls": _host_urls(db), "s": s, "host": host,
+        "charts": {p: chart.bars(points) for p, points in series.items()}})
 
 
 @router.post("/ui/dns/sync")

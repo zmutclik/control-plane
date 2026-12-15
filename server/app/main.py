@@ -19,6 +19,7 @@ from .certs import decrypt_key
 from .config import get_settings, require_own_secrets
 from .db import SessionLocal, init_db
 from .dns.sync import DnsSyncWorker
+from .dns.traffic import TrafficLogger
 from .inventory import audit
 from .models import AppSetting, Certificate
 from .telegram import TelegramBot
@@ -55,7 +56,12 @@ async def lifespan(_: FastAPI):
     releases = ReleaseChecker(SessionLocal) if s.traefik_release_check else None
     if releases:
         releases.start()
+    traffic = TrafficLogger(SessionLocal, s) if (s.pihole_url and s.pihole_password) or s.cloudflare_api_token else None
+    if traffic:
+        traffic.start()
     yield
+    if traffic:
+        traffic.stop()
     if releases:
         releases.stop()
     if bot:

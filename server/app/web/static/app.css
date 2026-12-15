@@ -177,3 +177,13 @@ a.tile:hover{border-color:var(--line-strong);color:var(--fg)}
 .cols h3,.panel-body>div>h3{font-size:14px;margin-bottom:6px}
 table.mini{width:100%;font-size:13px}table.mini th,table.mini td{padding:4px 0;border-bottom:1px solid var(--line)}
 table.mini td code{overflow-wrap:anywhere}
+.chart{margin:0}.chart figcaption{margin-bottom:8px}
+.facts{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:4px;font-size:14px}
+.chart svg{display:block;width:100%;min-width:640px;height:auto;font-size:12px}
+.chart .grid line{stroke:var(--line);stroke-width:1}.chart .axis{stroke:var(--line-strong);stroke-width:1}
+.chart text{fill:var(--mute)}
+.chart .band path{fill:var(--acc)}.chart .band.partial path{fill:var(--acc);opacity:.45}
+.chart .hit{fill:transparent}.chart .band:hover .hit{fill:var(--sunken)}.chart .band:hover path{fill:var(--acc-hover);opacity:1}
+.chart details{margin-top:8px}.chart details summary{font-size:13px;color:var(--mute);cursor:pointer;width:max-content}
+.chart details table{max-width:420px}
+.panel-head form.actions{flex-wrap:nowrap}.panel-head form.actions select{width:auto;max-width:min(320px,60vw)}

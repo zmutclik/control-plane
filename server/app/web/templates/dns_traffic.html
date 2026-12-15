@@ -27,6 +27,28 @@
 {% for z in (cf.zones if cf and not cf.error else []) if z.error %}<div class="note bad"><div><b>Trafik zone {{ z.name }} tidak terbaca:</b> {{ z.error }}
 <br>Token Cloudflare perlu izin <b>Zone, Analytics, Read</b> selain izin DNS. Tambahkan di dasbor Cloudflare, tanpa perlu mengganti token di server.</div></div>{% endfor %}
 
+{% macro grafik(id, judul, ket, c) %}<figure class="chart" aria-labelledby="{{ id }}-h">
+<figcaption><h3 id="{{ id }}-h">{{ judul }}</h3><p class="mute">{{ ket }}</p>
+{% if c.has_data %}<p class="facts"><span><b class="num">{{ c.total|angka }}</b> query</span>
+{%- if c.avg is not none %}<span>rata-rata <b class="num">{{ c.avg|angka }}</b> per hari</span>{% endif %}
+{%- if c.peak %}<span>teramai <b class="num">{{ c.peak.count|angka }}</b> pada {{ c.peak_label }}</span>{% endif %}</p>{% endif %}</figcaption>
+{% if c.has_data %}<div class="scroll"><svg viewBox="0 0 {{ c.w }} {{ c.h }}" role="img" aria-label="{{ judul }} per hari. Rinciannya ada di tabel di bawah.">
+<g class="grid">{% for t in c.yticks %}<line x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text x="{{ c.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}</g>
+<g class="xlab">{% for t in c.xticks %}<text x="{{ t.x }}" y="{{ c.h - 8 }}" text-anchor="middle">{{ t.label }}</text>{% endfor %}</g>
+{% for b in c.bars %}<g class="band{{ ' partial' if b.partial }}{{ ' missing' if b.missing }}"><title>{{ b.label }}</title><rect class="hit" x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ c.base }}"/>{% if b.path %}<path d="{{ b.path }}"/>{% endif %}</g>{% endfor %}
+<line class="axis" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ c.base }}" y2="{{ c.base }}"/></svg></div>
+<details><summary>Tabel</summary><div class="scroll"><table class="mini"><thead><tr><th>Tanggal</th><th class="end">Query</th></tr></thead><tbody>
+{% for b in c.bars|reverse if not b.missing %}<tr><td>{{ b.label.split(': ')[0] }}</td><td class="end num">{{ b.label.split(': ')[1] }}</td></tr>{% endfor %}</tbody></table></div></details>
+{% else %}<p class="mute">Belum ada catatan. Catatan diambil tiap jam, mundur sejauh data yang masih disimpan penyedia.</p>{% endif %}</figure>{% endmacro %}
+
+<section class="panel" id="harian"><div class="panel-head"><div><h2>Harian, {{ s.traffic_keep_days }} hari terakhir</h2><p>Dicatat server tiap jam. Satu hari dihitung dari pukul 00.00 UTC{{ '%+d'|format(s.traffic_utc_offset) if s.traffic_utc_offset }}. Batang yang lebih pucat adalah hari ini yang masih berjalan.</p></div>
+{% if t.hosts %}<form method="get" action="/ui/dns/traffic#harian" class="actions"><label class="vh" for="host">Hostname</label><select id="host" name="host">
+<option value="">Semua query</option>{% for h in t.hosts %}<option {{ 'selected' if h == host }}>{{ h }}</option>{% endfor %}</select><button class="btn small">Tampilkan</button></form>{% endif %}</div>
+<div class="panel-body stack wide">
+{% if pi %}{{ grafik('c-lokal', 'Lokal (Pi-hole)', ('Query ' ~ host ~ ' ke Pi-hole.') if host else 'Semua query yang masuk ke Pi-hole.', charts.pihole) }}{% endif %}
+{% if cf %}{{ grafik('c-publik', 'Publik (Cloudflare)', ('Query ' ~ host ~ ' ke nameserver Cloudflare.') if host else 'Semua query ke hostname yang dikelola di Cloudflare.', charts.cloudflare) }}{% endif %}
+</div></section>
+
 <section class="panel"><div class="panel-head"><div><h2>Per hostname</h2><p>Hostname yang dikelola control-plane. Lokal dihitung Pi-hole, publik dihitung nameserver Cloudflare. Query yang dijawab cache resolver lain tidak terhitung.</p></div>
 {% if rows %}<div class="filter" data-filter="#tbl-traffic" data-none="#none-traffic"><input type="search" placeholder="Cari hostname" aria-label="Cari hostname"></div>{% endif %}</div>
 {% if rows %}<div class="scroll"><table class="cards" id="tbl-traffic"><thead><tr><th>Hostname</th><th class="end">Lokal</th><th class="end">Publik</th></tr></thead><tbody>

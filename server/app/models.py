@@ -6,9 +6,9 @@ Alur data:
   Server --build-->  dynamic config Traefik per node  --> diambil agent
   Server --sync--->  DnsRecord (Cloudflare / Pi-hole)
 """
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, String, Table, Text, UniqueConstraint, false, true
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Table, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -257,6 +257,20 @@ class HostnameOwner(Base):
     provider: Mapped[str] = mapped_column(String(32), primary_key=True)  # cloudflare | pihole
     name: Mapped[str] = mapped_column(String(255), primary_key=True)
     node_id: Mapped[int] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"))
+
+
+class DnsTrafficDay(Base):
+    """Jumlah query DNS per hari (zona waktu CP_TRAFFIC_UTC_OFFSET). name kosong = semua query penyedia itu."""
+
+    __tablename__ = "dns_traffic_days"
+    __table_args__ = (UniqueConstraint("day", "provider", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    provider: Mapped[str] = mapped_column(String(32))  # pihole | cloudflare
+    name: Mapped[str] = mapped_column(String(255), default="")
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    complete: Mapped[bool] = mapped_column(Boolean, default=False)  # False = hari ini, masih bertambah
 
 
 class AuditLog(Base):
