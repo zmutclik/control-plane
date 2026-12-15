@@ -19,6 +19,13 @@ INSECURE_TRANSPORT = "cp-skip-tls-verify"
 # Middleware daftar akses: cp-access-<id>-ip dan cp-access-<id>-auth. Router kedua (login) bernama <route>-cp-auth
 ACCESS_PREFIX = "cp-access-"
 AUTH_ROUTER_SUFFIX = "-cp-auth"
+# Pengunjung lewat Cloudflare Tunnel masuk ke entrypoint ini (127.0.0.1, lihat deploy/node/docker-compose.yml).
+# Router-nya bernama <route>-cp-tunnel
+TUNNEL_ENTRYPOINT = "cp-tunnel"
+TUNNEL_ROUTER_SUFFIX = "-cp-tunnel"
+# Semua koneksi di entrypoint tunnel datang dari cloudflared di 127.0.0.1, jadi IP pengunjung diambil dari
+# X-Forwarded-For: alamat paling kanan yang bukan loopback (ditambahkan Cloudflare, tidak bisa dipalsukan pengunjung)
+_LOOPBACK = ["127.0.0.0/8", "::1/128"]
 
 
 def access_middlewares(acl: AccessList) -> dict[str, Any]:
@@ -31,6 +38,22 @@ def access_middlewares(acl: AccessList) -> dict[str, Any]:
         if not acl.pass_auth:
             auth["removeHeader"] = True
         out["auth"] = (f"{ACCESS_PREFIX}{acl.id}-auth", {"basicAuth": auth})
+    return out
+
+
+def tunnel_access_middlewares(acl: AccessList, either: bool) -> list[tuple[str, Any]]:
+    """Middleware daftar akses untuk router tunnel.
+
+    ClientIP() di aturan router hanya melihat alamat koneksi (cloudflared), jadi "Cukup salah satu" tidak bisa dipisah
+    menjadi dua router. Pengunjung lewat tunnel selalu diminta login; dari LAN tetap bisa masuk lewat IP.
+    """
+    acl_mws = access_middlewares(acl)
+    out = []
+    if "ip" in acl_mws and not either:
+        name, cfg = acl_mws["ip"]
+        out.append((f"{name}-tunnel", {"ipAllowList": {**cfg["ipAllowList"], "ipStrategy": {"excludedIPs": _LOOPBACK}}}))
+    if "auth" in acl_mws:
+        out.append(acl_mws["auth"])
     return out
 
 
@@ -126,6 +149,16 @@ def build_config(
             if r.priority is not None:
                 auth_router["priority"] = r.priority
             routers[r.name + AUTH_ROUTER_SUFFIX] = auth_router
+        if r.cf_target == "tunnel" and node.tunnel_on:
+            # TLS sudah diselesaikan Cloudflare; cloudflared mengirim HTTP biasa ke 127.0.0.1
+            tunnel_acl = tunnel_access_middlewares(r.access_list, either) if r.access_list else []
+            access.update(tunnel_acl)
+            t = {"rule": r.rule, "service": r.name, "entryPoints": [TUNNEL_ENTRYPOINT],
+                 # Menang dari router tanpa entrypoint (yang ikut mendengar di semua entrypoint) dengan aturan sama
+                 "priority": (r.priority if r.priority is not None else len(r.rule)) + 10}
+            if mws := [m for m, _ in tunnel_acl] + list(r.middlewares or []):
+                t["middlewares"] = mws
+            routers[r.name + TUNNEL_ROUTER_SUFFIX] = t
 
         lb: dict[str, Any] = {"servers": [{"url": url}]}
         if not r.pass_host_header:

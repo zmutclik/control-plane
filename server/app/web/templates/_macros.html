@@ -17,6 +17,7 @@
 {% macro pilih_cf(node, cf_dns, current='none') %}<fieldset><legend>Record di Cloudflare</legend><div class="stack">
 <label class="check"><input type="radio" name="cf_target" value="none" {{ 'checked' if current == 'none' }}><span>Tidak dibuat</span></label>
 <label class="check"><input type="radio" name="cf_target" value="private" {{ 'checked' if current == 'private' }}><span>Private<span>{% if node.effective_internal_ip %}Ke {{ node.effective_internal_ip }}, untuk LAN dan VPN. IP ini terlihat di DNS publik.{% else %}IP internal node belum diketahui.{% endif %}</span></span></label>
+<label class="check"><input type="radio" name="cf_target" value="tunnel" {{ 'checked' if current == 'tunnel' }}><span>Publik lewat tunnel<span>{% if node.tunnel_on %}Bisa dibuka dari internet lewat Cloudflare Tunnel, tanpa IP publik. Sertifikat gratis Cloudflare hanya mencakup satu tingkat subdomain, misalnya <code>app.domain.id</code>.{% else %}Aktifkan dulu tunnel di <a href="/ui/nodes/{{ node.id }}#tunnel">halaman node</a>.{% endif %}</span></span></label>
 <label class="check"><input type="radio" name="cf_target" value="public" {{ 'checked' if current == 'public' }}><span>Publik<span>{% if node.effective_public_ip %}Ke {{ node.effective_public_ip }}, bisa dibuka dari internet.{% else %}Isi dulu IP publik di <a href="/ui/nodes/{{ node.id }}#setelan">Pengaturan node</a>.{% endif %}</span></span></label>
 </div>{% if not cf_dns %}<p class="hint">DNS Cloudflare masih mati. <a href="/ui/certificates/cloudflare">Cara menyalakan</a></p>{% endif %}</fieldset>{% endmacro %}
 

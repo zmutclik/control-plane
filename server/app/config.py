@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     cloudflare_dns_sync: bool = True     # False = token hanya untuk sertifikat Let's Encrypt
     cloudflare_proxied_default: bool = False
     cloudflare_ttl: int = 1              # 1 = auto
+    # Akun untuk Cloudflare Tunnel (token perlu izin Account > Cloudflare Tunnel: Edit). Kosong = dicari dari token,
+    # berhasil bila token hanya punya satu akun
+    cloudflare_account_id: str = ""
 
     # ---------- Let's Encrypt ----------
     acme_directory: str = "https://acme-v02.api.letsencrypt.org/directory"
@@ -75,7 +78,7 @@ class Settings(BaseSettings):
     # Cek rilis Traefik di GitHub sekali sehari dan kabarkan bila ada versi baru. Tidak pernah memasang sendiri
     traefik_release_check: bool = True
 
-    @field_validator("cloudflare_api_token")
+    @field_validator("cloudflare_api_token", "cloudflare_account_id")
     @classmethod
     def _strip(cls, v: str) -> str:
         return v.strip()

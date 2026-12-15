@@ -21,7 +21,7 @@ from .db import SessionLocal, init_db
 from .dns.sync import DnsSyncWorker, ensure_node_routes
 from .dns.traffic import TrafficLogger
 from .inventory import audit
-from .models import AppSetting, Certificate
+from .models import AppSetting, Certificate, Node
 from .telegram import TelegramBot
 from .traefik_version import ReleaseChecker
 from .web import login
@@ -41,6 +41,8 @@ async def lifespan(_: FastAPI):
         for stored in db.scalars(select(Certificate.key_pem)):
             decrypt_key(stored)
         for stored in db.scalars(select(AppSetting.value)):
+            decrypt_key(stored)
+        for stored in db.scalars(select(Node.tunnel_token).where(Node.tunnel_token != "")):
             decrypt_key(stored)
         ensure_session_key(db)
         if app_settings.purge_cloudflare(db, s):

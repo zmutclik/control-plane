@@ -72,7 +72,7 @@ def restore_blocker() -> str:
 def _load(data: bytes) -> sqlite3.Connection:
     """Buka dan periksa cadangan di memori, sekaligus naikkan skemanya bila dari versi lama."""
     from .db import Base, init_db
-    from .models import AppSetting, Certificate
+    from .models import AppSetting, Certificate, Node
 
     raw = bytearray(open_backup(data))
     raw[18:20] = b"\x01\x01"  # penanda WAL di header; database WAL tidak bisa dibuka di memori
@@ -93,8 +93,8 @@ def _load(data: bytes) -> sqlite3.Connection:
             if set(table.columns.keys()) - {c["name"] for c in inspect(mem).get_columns(name)}:
                 raise BackupError("Cadangan dibuat oleh versi yang terlalu lama untuk dipulihkan.")
         with mem.connect() as c:
-            for column in (Certificate.key_pem, AppSetting.value):
-                for stored in c.scalars(select(column)):
+            for column in (Certificate.key_pem, AppSetting.value, Node.tunnel_token):
+                for stored in c.scalars(select(column).where(column != "")):
                     decrypt_key(stored)
         return conn
     except (sqlite3.Error, CertError) as e:

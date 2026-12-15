@@ -44,6 +44,14 @@ class Node(Base):
     config_applied_hash: Mapped[str] = mapped_column(String(64), default="")
     # Permintaan update Traefik dari admin (JSON: version, id, by, at), diambil agent lewat jawaban laporannya
     traefik_request: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    # Cloudflare Tunnel milik node ini, dibuat control-plane. Token dienkripsi seperti private key sertifikat.
+    # tunnel_enabled False dengan tunnel_id terisi: tunnel menunggu dihapus di Cloudflare (lihat tunnel.sync_tunnels)
+    tunnel_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    tunnel_id: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    tunnel_name: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    tunnel_token: Mapped[str] = mapped_column(String(2048), default="", server_default="")
+    tunnel_config_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")  # ingress terakhir terkirim
+    tunnel_error: Mapped[str] = mapped_column(String(500), default="", server_default="")
     last_seen: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -79,6 +87,27 @@ class Node(Base):
     @property
     def effective_public_ip(self) -> str:
         return self.public_ip_override or self.public_ip
+
+    @property
+    def tunnel_port(self) -> int:
+        """Port entrypoint cp-tunnel Traefik (hanya di 127.0.0.1) menurut agent. 0 bila belum ada."""
+        port = (self.host_info or {}).get("tunnel_port")
+        return port if type(port) is int and 0 < port < 65536 else 0
+
+    @property
+    def tunnel_supported(self) -> bool:
+        """Agent bisa menjalankan cloudflared."""
+        return "tunnel" in ((self.host_info or {}).get("features") or [])
+
+    @property
+    def tunnel_on(self) -> bool:
+        """Tunnel aktif dan Traefik punya entrypoint untuknya: route tunnel dikirim ke Traefik dan Cloudflare."""
+        return self.tunnel_enabled and bool(self.tunnel_id) and self.tunnel_supported and self.tunnel_port > 0
+
+    @property
+    def tunnel_target(self) -> str:
+        """Isi CNAME untuk hostname yang lewat tunnel ini."""
+        return f"{self.tunnel_id}.cfargotunnel.com" if self.tunnel_id else ""
 
 
 class Container(Base):
@@ -140,6 +169,7 @@ class Route(Base):
     # Cloudflare: paling banyak satu yang True (lihat cf_target)
     dns_public: Mapped[bool] = mapped_column(Boolean, default=False)    # -> IP publik node
     dns_private: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # -> IP internal node
+    dns_tunnel: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # -> Cloudflare Tunnel node
     # Hanya berlaku bila dns_private: Traefik menolak pengunjung di luar CP_PRIVATE_RANGES
     private_restrict: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     dns_proxied: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # None = default
@@ -156,8 +186,8 @@ class Route(Base):
 
     @property
     def cf_target(self) -> str:
-        """Tujuan record Cloudflare: "private", "public", atau "none"."""
-        return "private" if self.dns_private else "public" if self.dns_public else "none"
+        """Tujuan record Cloudflare: "private", "tunnel", "public", atau "none"."""
+        return "private" if self.dns_private else "tunnel" if self.dns_tunnel else "public" if self.dns_public else "none"
 
     @property
     def cf_ip(self) -> str:

@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 # Field route yang berasal dari label (ditimpa saat sync, kecuali route di-override)
 _LABEL_FIELDS = (
     "rule", "entrypoints", "middlewares", "priority", "tls", "cert_resolver",
-    "container_port", "scheme", "pass_host_header", "dns_internal", "dns_public", "dns_private", "private_restrict", "dns_proxied",
+    "container_port", "scheme", "pass_host_header", "dns_internal", "dns_public", "dns_private", "dns_tunnel", "private_restrict", "dns_proxied",
 )
 
 

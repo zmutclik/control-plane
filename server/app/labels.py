@@ -13,7 +13,8 @@ Didukung:
   * Pengaturan DNS per container:
       control-plane.dns.internal=true|false   (Pi-hole, default true)
       control-plane.dns.public=true|false     (Cloudflare ke IP publik node, default false)
-      control-plane.dns.private=true|false    (Cloudflare ke IP internal node, default false; menang atas public)
+      control-plane.dns.private=true|false    (Cloudflare ke IP internal node, default false; menang atas tunnel dan public)
+      control-plane.dns.tunnel=true|false     (Cloudflare lewat tunnel node, default false; menang atas public)
       control-plane.private.restrict=true|false  (route private hanya untuk LAN/Tailscale, default true)
       control-plane.dns.proxied=true|false    (Cloudflare proxy / awan oranye)
 
@@ -55,6 +56,7 @@ class RouteSpec:
     dns_internal: bool = False
     dns_public: bool = False
     dns_private: bool = False
+    dns_tunnel: bool = False
     private_restrict: bool = True
     dns_proxied: bool | None = None
 
@@ -140,6 +142,7 @@ def parse_labels(
     dns_internal = _bool(lab.get("control-plane.dns.internal"), False)
     dns_public = _bool(lab.get("control-plane.dns.public"), False)
     dns_private = _bool(lab.get("control-plane.dns.private"), False)
+    dns_tunnel = _bool(lab.get("control-plane.dns.tunnel"), False) and not dns_private
     private_restrict = _bool(lab.get("control-plane.private.restrict"), True)
     dns_proxied = _bool(lab.get("control-plane.dns.proxied"), None)
     eps_default = list(default_entrypoints or [])
@@ -148,8 +151,8 @@ def parse_labels(
         return RouteSpec(
             name=name, rule=rule, entrypoints=list(eps_default),
             cert_resolver=default_cert_resolver,
-            dns_internal=bool(dns_internal), dns_public=bool(dns_public and not dns_private),
-            dns_private=bool(dns_private), private_restrict=bool(private_restrict), dns_proxied=dns_proxied,
+            dns_internal=bool(dns_internal), dns_public=bool(dns_public and not dns_private and not dns_tunnel),
+            dns_private=bool(dns_private), dns_tunnel=bool(dns_tunnel), private_restrict=bool(private_restrict), dns_proxied=dns_proxied,
         )
 
     # ---- 1. Label ringkas control-plane.host ----

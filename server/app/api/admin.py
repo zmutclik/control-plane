@@ -17,6 +17,7 @@ from ..schemas import (
     MiddlewareIn, MiddlewareOut, NodeOut, NodePatch, RouteCreate, RouteOut, RoutePatch, SyncOut,
 )
 from ..traefik import redact_config
+from ..tunnel import forget_node
 
 router = APIRouter(prefix="/api", tags=["admin"])
 
@@ -71,6 +72,7 @@ def decide_claim(node_id: int, body: ClaimIn, db: Session = Depends(get_db), use
 def delete_node(node_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
     node = _node(db, node_id)
     audit(db, user, "node.delete", node.name)
+    forget_node(db, node, user)
     db.delete(node)
     db.commit()
     from ..dns.sync import request_dns_sync

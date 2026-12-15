@@ -124,11 +124,17 @@ main() {
   # Diperiksa sebelum ada yang diubah di VM
   HTTP_PORT="${CP_HTTP_PORT:-$(saved_env CP_HTTP_PORT)}"
   HTTPS_PORT="${CP_HTTPS_PORT:-$(saved_env CP_HTTPS_PORT)}"
+  TUNNEL_PORT="${CP_TUNNEL_PORT:-$(saved_env CP_TUNNEL_PORT)}"
   HTTP_PORT="${HTTP_PORT:-80}"
   HTTPS_PORT="${HTTPS_PORT:-443}"
+  TUNNEL_PORT="${TUNNEL_PORT:-8099}"
   check_port CP_HTTP_PORT "$HTTP_PORT" 8080
   check_port CP_HTTPS_PORT "$HTTPS_PORT" 8443 "CP_HTTP_PORT=$HTTP_PORT "
+  # Hanya di 127.0.0.1, untuk Cloudflare Tunnel. Bila bentrok, Traefik tidak bisa jalan sama sekali
+  check_port CP_TUNNEL_PORT "$TUNNEL_PORT" 8098 "CP_HTTP_PORT=$HTTP_PORT CP_HTTPS_PORT=$HTTPS_PORT "
   [ "$HTTP_PORT" != "$HTTPS_PORT" ] || die "CP_HTTP_PORT dan CP_HTTPS_PORT tidak boleh sama"
+  [ "$TUNNEL_PORT" != "$HTTP_PORT" ] && [ "$TUNNEL_PORT" != "$HTTPS_PORT" ] ||
+    die "CP_TUNNEL_PORT tidak boleh sama dengan CP_HTTP_PORT atau CP_HTTPS_PORT"
 
   # Pindah folder, atau dulu dipasang manual dari repo: pakai lagi .env-nya
   (umask 022; mkdir -p "$NODE_DIR")
@@ -157,12 +163,19 @@ main() {
   rm -rf "$DIR/agent"
   cp -R "$TMP/node/agent" "$DIR/agent"
   cp "$TMP/node/deploy/node/docker-compose.yml" "$NODE_DIR/docker-compose.yml"
+  # Traefik yang sudah diperbarui dari halaman node tidak boleh turun ke versi bawaan compose
+  cur="$(docker inspect cp-traefik --format '{{.Config.Image}}' 2>/dev/null || true)"
+  if printf '%s' "$cur" | grep -Eqx 'traefik:v[0-9]+\.[0-9]+\.[0-9]+'; then
+    sed "s|^    image: traefik:v[0-9.]*\$|    image: $cur|" "$NODE_DIR/docker-compose.yml" > "$TMP/compose.yml"
+    cat "$TMP/compose.yml" > "$NODE_DIR/docker-compose.yml"
+  fi
   : > "$DIR/$MARKER"
 
   set_env CP_SERVER_URL "$SERVER_URL"
   set_env CP_ENROLL_TOKEN "$TOKEN"
   set_env CP_HTTP_PORT "$HTTP_PORT"
   set_env CP_HTTPS_PORT "$HTTPS_PORT"
+  set_env CP_TUNNEL_PORT "$TUNNEL_PORT"
   [ -z "${CP_NODE_NAME:-}" ] || set_env CP_NODE_NAME "$CP_NODE_NAME"
   [ -z "${CP_INTERNAL_IP:-}" ] || set_env CP_INTERNAL_IP "$CP_INTERNAL_IP"
   [ -z "${CP_PUBLIC_IP:-}" ] || set_env CP_PUBLIC_IP "$CP_PUBLIC_IP"

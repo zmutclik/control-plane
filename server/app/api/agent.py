@@ -14,6 +14,7 @@ from ..schemas import ConfigOut, RegisterIn, RegisterOut, ReportIn, ReportOut
 from ..security import hash_token, new_token, require_enroll_token, require_node
 from ..traefik import config_hash
 from ..traefik_version import agent_order
+from ..tunnel import agent_tunnel
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
@@ -48,7 +49,7 @@ def report(body: ReportIn, node: Node = Depends(require_node), db: Session = Dep
     db.commit()
     ok = node.status == "approved"
     return ReportOut(status=node.status, config_hash=node.config_hash if ok else "",
-                     traefik=agent_order(node) if ok else {})
+                     traefik=agent_order(node) if ok else {}, tunnel=agent_tunnel(node) if ok else None)
 
 
 @router.get("/config", response_model=ConfigOut)

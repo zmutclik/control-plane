@@ -14,7 +14,7 @@ from .schemas import RouteCreate, RoutePatch
 _FIELDS = (
     "entrypoints", "middlewares", "priority", "tls", "cert_resolver", "target_url",
     "container_name", "container_port", "scheme", "pass_host_header", "skip_tls_verify", "access_list_id",
-    "dns_internal", "dns_public", "dns_private", "private_restrict", "dns_proxied", "enabled",
+    "dns_internal", "dns_public", "dns_private", "dns_tunnel", "private_restrict", "dns_proxied", "enabled",
 )
 
 
@@ -34,10 +34,11 @@ def _apply(db: Session, route: Route, data: RouteCreate | RoutePatch) -> None:
                 continue
             setattr(route, f, v)
     # satu hostname hanya punya satu tujuan di Cloudflare
-    if data.dns_private:
-        route.dns_public = False
-    elif data.dns_public:
-        route.dns_private = False
+    for chosen in ("dns_private", "dns_tunnel", "dns_public"):
+        if getattr(data, chosen):
+            for other in ("dns_private", "dns_tunnel", "dns_public"):
+                setattr(route, other, other == chosen)
+            break
     # target_url dan container saling eksklusif: yang terakhir dikirim yang dipakai
     if "target_url" in sent and route.target_url and "container_name" not in sent:
         route.container_name = ""

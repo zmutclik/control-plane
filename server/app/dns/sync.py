@@ -179,7 +179,10 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
                 trusted = r.source != "label" or r.overridden
                 if r.dns_internal and is_ip(ip_int):
                     put("pihole", node, trusted, DesiredRecord(host, ip_int))
-                if is_ip(r.cf_ip):
+                if r.cf_target == "tunnel":
+                    if node.tunnel_on:  # tunnel hanya bekerja lewat proxy Cloudflare
+                        put("cloudflare", node, trusted, DesiredRecord(host, node.tunnel_target, type="CNAME", proxied=True))
+                elif is_ip(r.cf_ip):
                     # Cloudflare tidak bisa mem-proxy IP private
                     proxied = not r.dns_private and (s.cloudflare_proxied_default if r.dns_proxied is None else r.dns_proxied)
                     put("cloudflare", node, trusted, DesiredRecord(host, r.cf_ip, proxied=proxied))
@@ -287,6 +290,32 @@ def reconcile(
     for key in desired:
         _unused_since.pop((pname, *key), None)
 
+    def remove(key: tuple[str, str], m: DnsRecord) -> None:
+        line = act(f"hapus {m.name} ({m.content})")
+        if s.dns_dry_run:
+            return
+        for e in provider.get(m.name, m.type):
+            if e.external_id == m.external_id or e.content == m.content:
+                provider.delete(e)
+        db.delete(m)
+        del managed[key]
+        res.applied.add(line)
+        _unused_since.pop((pname, *key), None)
+
+    # Hostname yang berganti tipe (A <-> CNAME saat pindah ke/dari tunnel): record lama dihapus lebih dulu, karena
+    # Cloudflare menolak CNAME selama masih ada record lain dengan nama yang sama. Record lamanya sudah salah alamat.
+    names = {name for name, _ in desired}
+    if s.dns_delete_stale:
+        for key, m in sorted(managed.items()):
+            if key not in desired and m.name in names:
+                try:
+                    remove(key, m)
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    raise
+                except Exception as e:
+                    res.errors.append(f"[{pname}] hapus {m.name}: {e}")
+                    log.exception("DNS delete %s gagal", m.name)
+
     for key, d in sorted(desired.items()):
         try:
             if not provider.supports(d.name):
@@ -333,27 +362,16 @@ def reconcile(
 
     if not s.dns_delete_stale:
         return
-    names = {name for name, _ in desired}
     for key, m in sorted(managed.items()):
-        timer = (pname, *key)
-        if key in desired:
+        if key in desired or m.name in names:  # yang berganti tipe sudah ditangani di atas
             continue
         now = time.monotonic()
-        unused = now - _unused_since.setdefault(timer, now)
-        # Hostname yang masih dipakai dengan tipe record lain tidak perlu ditunggu: record lamanya sudah salah alamat
-        if unused < s.dns_delete_delay and m.name not in names:
+        unused = now - _unused_since.setdefault((pname, *key), now)
+        if unused < s.dns_delete_delay:
             act(f"tunda hapus {m.name} ({m.content}): tidak dipakai, dihapus setelah {s.dns_delete_delay} detik")
             continue
         try:
-            line = act(f"hapus {m.name} ({m.content})")
-            if s.dns_dry_run:
-                continue
-            for e in provider.get(m.name, m.type):
-                if e.external_id == m.external_id or e.content == m.content:
-                    provider.delete(e)
-            db.delete(m)
-            res.applied.add(line)
-            _unused_since.pop(timer, None)
+            remove(key, m)
         except (httpx.ConnectError, httpx.ConnectTimeout):
             raise
         except Exception as e:
@@ -391,6 +409,13 @@ def _run_sync(db: Session, s: Settings | None, providers: list[DnsProvider] | No
             ensure_node_routes(db, s)
             desired = desired_records(db, s)
             db.commit()  # simpan pemilik hostname sebelum memanggil jaringan, supaya database tidak terkunci lama
+        if s.cloudflare_dns_on:
+            from ..tunnel import sync_tunnels
+            try:
+                sync_tunnels(db, s, desired["cloudflare"], res)
+            except Exception as e:
+                res.errors.append(f"[cloudflare] tunnel: {str(e) or type(e).__name__}")
+                log.exception("sync tunnel gagal")
         for p in providers:
             try:
                 reconcile(db, p, desired.get(p.name, {}), s, res)

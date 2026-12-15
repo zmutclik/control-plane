@@ -30,6 +30,7 @@ from ..models import AccessList, AcmeOrder, AuditLog, Certificate, DnsRecord, No
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
+from .. import tunnel
 from ..traefik_version import (baseline, choices, explain, node_problem, node_versions, parse, release_info,
                                request_update, running_version, suggested, traefik_container, update_state)
 from ..validate import is_hostname, is_ip
@@ -122,6 +123,30 @@ def _online(node: Node) -> bool:
     return utcnow() - node.last_seen < timedelta(seconds=get_settings().node_offline_after)
 
 
+def cloudflared_container(node: Node):
+    return next((c for c in node.containers if c.name == "cp-cloudflared"), None)
+
+
+def tunnel_problem(node: Node) -> str:
+    """Masalah tunnel yang perlu ditindak, dari data di database saja (tanpa bertanya ke Cloudflare)."""
+    if node.tunnel_error:
+        return node.tunnel_error
+    if not node.tunnel_enabled:
+        return ""
+    if not node.tunnel_on:
+        return "Traefik atau agent belum mendukung tunnel. Jalankan ulang perintah pemasangan di VM ini."
+    if not _online(node):
+        return ""  # sudah dilaporkan sebagai node offline
+    if err := (node.host_info or {}).get("tunnel_error"):
+        return f"Agent gagal menjalankan cloudflared: {str(err)[:300]}"
+    c = cloudflared_container(node)
+    if c is None:
+        return "Container cp-cloudflared belum ada di node."
+    if c.state != "running":
+        return f"Container cp-cloudflared tidak jalan ({c.state})."
+    return ""
+
+
 def route_state(r: Route) -> dict[str, str]:
     """Status route untuk ditampilkan, beserta alasan bila tidak melayani."""
     def state(level: str, label: str, help: str) -> dict[str, str]:
@@ -183,6 +208,8 @@ _OK = {
     "traefik-cancel": "Permintaan update dibatalkan.",
     "access": "Daftar akses disimpan. Route yang memakainya diperbarui dalam beberapa detik.",
     "access-deleted": "Daftar akses dihapus.",
+    "tunnel-on": "Tunnel aktif. Agent menjalankan cloudflared dalam beberapa detik.",
+    "tunnel-off": "Tunnel dimatikan. Route lewat tunnel tidak bisa dibuka dari internet lagi.",
 }
 
 
@@ -216,6 +243,8 @@ AUDIT_NAMES = {
     "backup.restore": "Cadangan dipulihkan", "dns.move": "Hostname dipindah node",
     "node.claim.approve": "Agent pengganti disetujui", "node.claim.reject": "Agent pengganti ditolak",
     "access.save": "Daftar akses disimpan", "access.delete": "Daftar akses dihapus",
+    "tunnel.create": "Tunnel dibuat", "tunnel.enable": "Tunnel diaktifkan", "tunnel.disable": "Tunnel dimatikan",
+    "tunnel.delete": "Tunnel dihapus",
 }
 templates.env.globals.update(
     audit_names=AUDIT_NAMES, online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
@@ -232,12 +261,12 @@ def _csv(v: str) -> list[str]:
 
 
 def _cf_fields(target: str) -> dict[str, bool]:
-    return {"dns_public": target == "public", "dns_private": target == "private"}
+    return {"dns_public": target == "public", "dns_private": target == "private", "dns_tunnel": target == "tunnel"}
 
 
 def _cf_routes(db: Session) -> list[Route]:
     """Route aktif yang meminta record di Cloudflare."""
-    return list(db.scalars(select(Route).where(Route.enabled, or_(Route.dns_public, Route.dns_private)).order_by(Route.name)))
+    return list(db.scalars(select(Route).where(Route.enabled, or_(Route.dns_public, Route.dns_private, Route.dns_tunnel)).order_by(Route.name)))
 
 
 def _err(e: ValidationError) -> str:
@@ -296,10 +325,20 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
             elif r.enabled and r.dns_internal and not is_ip(n.effective_internal_ip):
                 item("warn", "Route", r.name, f"di {n.name}: record Pi-hole tidak dibuat karena IP internal node belum diketahui.",
                      f"/ui/nodes/{n.id}#setelan", "Isi IP", key=f"route:{r.id}:ip", subject=f"route:{r.id}")
-            elif r.enabled and r.cf_target != "none" and s.cloudflare_dns_on and not is_ip(r.cf_ip):
+            elif r.enabled and r.cf_target == "tunnel" and s.cloudflare_dns_on and not n.tunnel_on:
+                item("warn", "Route", r.name, f"di {n.name}: record Cloudflare tidak dibuat karena tunnel node belum aktif.",
+                     f"/ui/nodes/{n.id}#tunnel", "Atur tunnel", key=f"route:{r.id}:tunnel", subject=f"route:{r.id}")
+            elif r.enabled and r.cf_target in ("public", "private") and s.cloudflare_dns_on and not is_ip(r.cf_ip):
                 kind = "publik" if r.cf_target == "public" else "internal"
                 item("warn", "Route", r.name, f"di {n.name}: record Cloudflare tidak dibuat karena IP {kind} node belum diisi.",
                      f"/ui/nodes/{n.id}#setelan", "Isi IP", key=f"route:{r.id}:ip", subject=f"route:{r.id}")
+    # Tunnel
+    for n in nodes:
+        if n.status != "approved" or not (n.tunnel_enabled or n.tunnel_id):
+            continue
+        if problem := tunnel_problem(n):
+            item("bad", "Tunnel", n.name, problem, f"/ui/nodes/{n.id}#tunnel", "Lihat", key=f"tunnel:{n.id}",
+                 subject=f"node:{n.id}", ok="tunnel jalan lagi")
     # Traefik. Versi minor baru hanya dikabarkan lewat Telegram dan halaman node, supaya tidak mengganjal terus di sini
     for n in nodes:
         if n.status == "approved" and _online(n) and (p := node_problem(n))[0]:
@@ -413,8 +452,30 @@ def node_detail(request: Request, node_id: int, db: Session = Depends(get_db), e
                "advisories": {"patch": len((ex["patch"] or {}).get("advisories", [])),
                               "latest": len((ex["latest"] or {}).get("advisories", []))}}
     traefik["suggested"] = suggested(traefik["choices"], version or ex["base"])
+    s = get_settings()
+    tun = {"problem": tunnel_problem(node) if node.status == "approved" else "",
+           "container": cloudflared_container(node),
+           "remote": tunnel.remote_status(node) if node.tunnel_enabled and s.cloudflare_dns_on else "",
+           "routes": [r for r in node.routes if r.cf_target == "tunnel"]}
     return templates.TemplateResponse(request, "node.html", {
-        "node": node, "cfg": cfg, "error": error, "cf_dns": get_settings().cloudflare_dns_on, "traefik": traefik})
+        "node": node, "cfg": cfg, "error": error, "cf_dns": s.cloudflare_dns_on, "traefik": traefik, "tun": tun})
+
+
+@router.post("/ui/nodes/{node_id}/tunnel")
+def node_tunnel(node_id: int, action: str = Form(...), db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    """Aktifkan atau matikan Cloudflare Tunnel node ini."""
+    node = db.get(Node, node_id)
+    if node is None or action not in {"enable", "disable"}:
+        raise HTTPException(400)
+    try:
+        if action == "enable":
+            tunnel.enable(db, node, user)
+        else:
+            tunnel.disable(db, node, user)
+    except tunnel.TunnelError as e:
+        db.rollback()
+        return _back(f"/ui/nodes/{node_id}?error=" + quote(str(e)) + "#tunnel")
+    return _back(f"/ui/nodes/{node_id}?ok=tunnel-{'on' if action == 'enable' else 'off'}#tunnel")
 
 
 @router.post("/ui/nodes/{node_id}")
@@ -484,6 +545,7 @@ def node_delete(node_id: int, db: Session = Depends(get_db), user: str = Depends
     node = db.get(Node, node_id)
     if node:
         audit(db, user, "node.delete", node.name)
+        tunnel.forget_node(db, node, user)
         db.delete(node)
         db.commit()
         dns_sync.request_dns_sync()

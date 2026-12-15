@@ -7,6 +7,7 @@ Berjalan di setiap VM (bersama Traefik). Tugasnya:
   3. Mengambil dynamic config Traefik dari server dan menulisnya ke file provider Traefik
      (ditulis atomik). Bila server mati, file terakhir tetap dipakai Traefik.
   4. Memperbarui container Traefik bila admin memintanya di server (lihat traefik_update).
+  5. Menjalankan cloudflared bila tunnel node diaktifkan di server (lihat tunnel).
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ import yaml
 from . import __version__
 from .collector import collect_containers, host_info
 from .traefik_update import TraefikUpdater, UpdateError
+from .tunnel import TunnelRunner, tunnel_port
 
 log = logging.getLogger("cp-agent")
 
@@ -63,6 +65,8 @@ class Agent:
         self._public_ip_cache: tuple[float, str] = (0.0, "")
         self.updater = TraefikUpdater(docker_client, (cfg.http_port, cfg.https_port)) \
             if hasattr(docker_client, "api") else None
+        self.tunnel = TunnelRunner(docker_client) if hasattr(docker_client, "api") else None
+        self._tunnel_error = ""
 
     # ---------- state lokal ----------
     @property
@@ -152,7 +156,10 @@ class Agent:
             "docker_network": self.cfg.docker_network,
             "applied_hash": self._applied_hash(),
             "host": {**host_info(self.docker), "http_port": self.cfg.http_port, "https_port": self.cfg.https_port,
-                     "features": ["traefik-update"], "traefik_update": self._update_result()},
+                     "features": ["traefik-update"] + (["tunnel"] if self.tunnel else []),
+                     "traefik_update": self._update_result(),
+                     "tunnel_port": tunnel_port(self.docker.api) if self.tunnel else 0,
+                     "tunnel_error": self._tunnel_error},
             "containers": collect_containers(self.docker),
         }
 
@@ -175,6 +182,23 @@ class Agent:
             self.apply_config()
             self.wake.set()  # lapor ulang segera supaya server tahu config sudah diterapkan
         self.maybe_update_traefik(data.get("traefik") or {})
+        if isinstance(data.get("tunnel"), dict):  # server lama tidak mengirimnya: biarkan cloudflared apa adanya
+            self.apply_tunnel(str(data["tunnel"].get("token") or ""))
+
+    def apply_tunnel(self, token: str) -> None:
+        if self.tunnel is None:
+            return
+        before = self._tunnel_error
+        try:
+            if done := self.tunnel.ensure(token):
+                log.info("cloudflared %s", done)
+            self._tunnel_error = ""
+        except Exception as e:
+            self._tunnel_error = str(e)[:300]
+            if self._tunnel_error != before:
+                log.error("cloudflared: %s", e)
+        if self._tunnel_error != before:
+            self.wake.set()  # kabarkan server segera
 
     def maybe_update_traefik(self, want: dict) -> None:
         """Jalankan permintaan update Traefik dari server, sekali per permintaan, juga bila gagal."""

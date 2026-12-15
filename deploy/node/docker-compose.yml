@@ -15,6 +15,10 @@ services:
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
       - --entrypoints.websecure.address=:${CP_HTTPS_PORT:-443}
+      # Cloudflare Tunnel: cloudflared (container cp-cloudflared, juga jaringan host) meneruskan pengunjung ke sini.
+      # Hanya 127.0.0.1, jadi header X-Forwarded-For dari cloudflared bisa dipercaya untuk IP asli pengunjung
+      - --entrypoints.cp-tunnel.address=127.0.0.1:${CP_TUNNEL_PORT:-8099}
+      - --entrypoints.cp-tunnel.forwardedHeaders.trustedIPs=127.0.0.1/32,::1/128
       - --providers.file.directory=/etc/traefik/dynamic
       - --providers.file.watch=true
       - --global.checknewversion=false

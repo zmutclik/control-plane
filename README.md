@@ -79,11 +79,25 @@ Alamat dari label container perlu label `control-plane.dns.internal=true`, dan h
 
 - **Private**: memakai domain Anda, tetapi hanya bisa dibuka dari jaringan internal atau Tailscale.
 - **Publik**: bisa dibuka dari internet. Isi dulu IP publik di pengaturan node.
+- **Publik lewat tunnel**: bisa dibuka dari internet tanpa IP publik dan tanpa membuka port. Lihat di bawah.
 
 Untuk keduanya, isi dulu `CP_CLOUDFLARE_API_TOKEN` di `.env`, lalu jalankan lagi `docker compose up -d`.
 Cara membuat tokennya ada di menu **Sertifikat** > **Cloudflare**.
 
 Alamat juga bisa ditulis sebagai label di Docker Compose. Lihat [label yang didukung](docs/teknis.md#label-yang-didukung).
+
+## Publik lewat Cloudflare Tunnel
+
+Untuk VM tanpa IP publik, atau bila port router tidak bisa dibuka:
+
+1. Tambahkan izin **Account > Cloudflare Tunnel > Edit** ke token Cloudflare. Bila token bisa membuka lebih dari
+   satu akun, isi juga `CP_CLOUDFLARE_ACCOUNT_ID` di `.env`.
+2. Buka node, tab **Tunnel**, lalu klik **Aktifkan tunnel**. Agent menjalankan `cp-cloudflared` di VM itu.
+3. Di halaman route, bagian DNS, pilih **Publik lewat tunnel**.
+
+Record DNS dan aturan tunnel dibuat otomatis. Dari LAN, alamat yang sama tetap bisa dibuka langsung lewat Pi-hole.
+Aturan IP di daftar akses memakai IP asli pengunjung. Daftar akses **Cukup salah satu** selalu meminta login
+untuk pengunjung dari internet. Node yang dipasang sebelum fitur ini perlu menjalankan ulang perintah pemasangan.
 
 ## Tentang DNS
 

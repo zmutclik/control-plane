@@ -28,6 +28,7 @@
 <div class="tabs" role="tablist" aria-label="Bagian node" hidden>
 <button type="button" role="tab" id="t-route" data-tab="route" aria-controls="p-route">Route ({{ node.routes|length }})</button>
 <button type="button" role="tab" id="t-container" data-tab="container" aria-controls="p-container">Container ({{ node.containers|length }})</button>
+<button type="button" role="tab" id="t-tunnel" data-tab="tunnel" aria-controls="p-tunnel">Tunnel{% if tun.problem %} <span class="st bad">!</span>{% endif %}</button>
 <button type="button" role="tab" id="t-config" data-tab="config" aria-controls="p-config">Config Traefik</button>
 <button type="button" role="tab" id="t-setelan" data-tab="setelan" aria-controls="p-setelan">Pengaturan</button>
 </div>
@@ -43,7 +44,7 @@
 <td><a class="name" href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}">{{ r.name }}</a>{% if r.source == 'label' %}<span class="sub">dari label{{ ', diedit' if r.overridden }}</span>{% elif r.source == 'node' %}<span class="sub">DNS node</span>{% endif %}{% if r.access_list and r.has_target %}<span class="sub">akses: {{ r.access_list.name }}</span>{% endif %}</td>
 <td><div class="flow"><div>{{ m.hosts(r) }}</div><div class="arrow" role="img" aria-label="menuju"></div><div>{{ m.tujuan(r) }}</div></div></td>
 <td data-l="Status">{{ m.status_route(r) }}</td>
-<td data-l="DNS"><span>{% if r.dns_internal %}<span class="tag">Pi-hole</span> {% endif %}{% if r.cf_target != 'none' %}<span class="tag">Cloudflare {{ {'private': 'private', 'public': 'publik'}[r.cf_target] }}</span>{% endif %}{% if not r.dns_internal and r.cf_target == 'none' %}<span class="mute">-</span>{% endif %}</span></td>
+<td data-l="DNS"><span>{% if r.dns_internal %}<span class="tag">Pi-hole</span> {% endif %}{% if r.cf_target != 'none' %}<span class="tag">Cloudflare {{ {'private': 'private', 'public': 'publik', 'tunnel': 'tunnel'}[r.cf_target] }}</span>{% endif %}{% if not r.dns_internal and r.cf_target == 'none' %}<span class="mute">-</span>{% endif %}</span></td>
 </tr>
 {% endfor %}
 </tbody></table></div>
@@ -72,6 +73,39 @@
 </tbody></table></div>
 <div class="empty" id="none-container" {{ 'hidden' if node.containers }}><h3>Tidak ada container yang cocok</h3></div>
 </section>
+
+{% set c = tun.container %}
+<section class="panel" id="p-tunnel" role="tabpanel" aria-labelledby="t-tunnel">
+<div class="panel-head"><div><h2>Cloudflare Tunnel</h2><p>Route bisa dibuka dari internet tanpa IP publik dan tanpa membuka port di router.</p></div>
+{% if node.tunnel_enabled %}{% if tun.problem %}<span class="st bad">Bermasalah</span>{% elif tun.remote == 'healthy' %}<span class="st ok">Terhubung</span>{% elif tun.remote in ['degraded'] %}<span class="st warn">Sebagian terhubung</span>{% else %}<span class="st warn">Belum terhubung</span>{% endif %}
+{% elif node.tunnel_id %}<span class="st warn">Menunggu dihapus</span>{% else %}<span class="st">Mati</span>{% endif %}</div>
+<div class="panel-body stack">
+{% if tun.problem %}<div class="note bad"><div>{{ tun.problem }}</div></div>{% endif %}
+{% if not cf_dns %}<p>DNS Cloudflare masih mati. <a href="/ui/certificates/cloudflare">Cara menyalakan</a></p>
+{% elif node.status != 'approved' %}<p class="mute">Tunnel bisa diaktifkan setelah node disetujui.</p>
+{% elif node.tunnel_enabled %}
+<dl class="facts">
+<div><dt>Nama tunnel</dt><dd>{{ node.tunnel_name or '-' }}</dd></div>
+<div><dt>Status di Cloudflare</dt><dd>{% if tun.remote.startswith('error') %}<span class="mute">{{ tun.remote[7:] }}</span>{% else %}{{ {'healthy': 'Terhubung', 'degraded': 'Sebagian terhubung', 'down': 'Terputus', 'inactive': 'Belum pernah terhubung'}.get(tun.remote, tun.remote or '-') }}{% endif %}</dd></div>
+<div><dt>cloudflared di VM</dt><dd>{% if c %}{{ 'Jalan' if c.state == 'running' else c.state }}{% else %}<span class="mute">belum ada</span>{% endif %}</dd></div>
+<div><dt>Port Traefik untuk tunnel</dt><dd>{{ node.tunnel_port or '-' }} <span class="mute">(hanya 127.0.0.1)</span></dd></div>
+</dl>
+<div><b>Route lewat tunnel</b>{% if tun.routes %}<ul class="log plain">{% for r in tun.routes %}<li><a href="/ui/routes/{{ r.id }}">{{ r.name }}</a> {{ m.hosts(r) }}{% if not r.enabled %} <span class="mute">nonaktif</span>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="mute">Belum ada. Pilih "Publik lewat tunnel" di bagian DNS halaman route.</p>{% endif %}</div>
+<form method="post" action="/ui/nodes/{{ node.id }}/tunnel" data-confirm="Matikan tunnel {{ node.name }}?" data-detail="{{ tun.routes|length }} route tidak bisa dibuka dari internet lagi. Tunnel dihapus di Cloudflare." data-action="Matikan tunnel">
+<input type="hidden" name="action" value="disable"><div class="actions"><button class="btn danger">Matikan tunnel</button></div></form>
+{% elif not node.tunnel_supported or not node.tunnel_port %}
+<p>Agent atau Traefik di node ini belum mendukung tunnel. Jalankan ulang perintah pemasangan dari halaman <a href="/ui/add-node">Tambah node</a> di VM ini. Route dan pengaturan yang ada tidak berubah.</p>
+{% else %}
+<ul class="log plain">
+<li>control-plane membuat tunnel baru di akun Cloudflare Anda, lalu agent menjalankan container <code>cp-cloudflared</code> di VM ini.</li>
+<li>Pilih "Publik lewat tunnel" di bagian DNS halaman route. Record DNS dan aturan tunnel dibuat otomatis.</li>
+<li>Pengunjung dari LAN tetap bisa masuk langsung lewat Pi-hole.</li>
+<li>Token Cloudflare perlu izin tambahan Account &gt; Cloudflare Tunnel &gt; Edit.</li></ul>
+{% if node.tunnel_id %}<p class="mute">Tunnel lama {{ node.tunnel_name }} belum terhapus di Cloudflare. Bila diaktifkan lagi, tunnel itu dipakai lagi.</p>{% endif %}
+<form method="post" action="/ui/nodes/{{ node.id }}/tunnel"><input type="hidden" name="action" value="enable"><div class="actions"><button class="btn primary">Aktifkan tunnel</button></div></form>
+{% endif %}
+</div></section>
 
 <section class="panel" id="p-config" role="tabpanel" aria-labelledby="t-config">
 <div class="panel-head"><div><h2>Config Traefik</h2><p>Dibuat otomatis dari route, hanya untuk dilihat.</p></div>

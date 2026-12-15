@@ -44,6 +44,7 @@
 <section class="panel"><div class="panel-head"><h2>DNS</h2></div><div class="panel-body"><div class="fields">
 <label class="check"><input type="checkbox" name="dns_internal" value="true" {{ 'checked' if r.dns_internal }}><span>Pi-hole (jaringan internal){% if not r.node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(r.node, cf_dns, r.cf_target) }}
+<p class="hint" data-cf="tunnel">Lewat tunnel, aturan IP di daftar akses memakai IP asli pengunjung. Daftar akses "Cukup salah satu" selalu meminta login untuk pengunjung dari internet.</p>
 <label class="check" data-cf="private"><input type="checkbox" name="private_restrict" value="true" {{ 'checked' if r.private_restrict }}><span>Hanya terima pengunjung dari LAN dan VPN</span></label>
 <div class="field" data-cf="public"><label for="px">Proxy Cloudflare (awan oranye)</label><select id="px" name="dns_proxied"><option value="" {{ 'selected' if r.dns_proxied is none }}>Ikuti pengaturan server</option><option value="true" {{ 'selected' if r.dns_proxied == true }}>Ya, lewat proxy</option><option value="false" {{ 'selected' if r.dns_proxied == false }}>Tidak, DNS saja</option></select></div>
 </div></div></section>

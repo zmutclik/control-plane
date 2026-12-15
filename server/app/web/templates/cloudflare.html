@@ -7,10 +7,11 @@
 {% if cf.ready %}<section class="panel"><div class="panel-body"><dl class="facts">
 <div><dt>Domain</dt><dd>{{ cf.zones|join(', ') or '-' }}</dd></div>
 <div><dt>Record DNS</dt><dd><span class="st {{ 'ok' if cf.dns }}">{{ 'Aktif' if cf.dns else 'Mati' }}</span></dd></div>
-{% if cf.dns %}<div><dt>Dipakai route</dt><dd>{{ cf_routes|map(attribute='name')|unique|join(', ') or 'Belum ada, pilih Private atau Publik di halaman route' }}</dd></div>{% endif %}</dl></div></section>{% endif %}
+{% if cf.dns %}<div><dt>Dipakai route</dt><dd>{{ cf_routes|map(attribute='name')|unique|join(', ') or 'Belum ada, pilih Private, Publik, atau Publik lewat tunnel di halaman route' }}</dd></div>{% endif %}</dl></div></section>{% endif %}
 {% set langkah %}<ol style="margin:0;padding-left:20px">
 <li>Di <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">halaman API Tokens</a>, buat token dari template "Edit zone DNS". Jangan pakai Global API Key.</li>
 <li>Tambahkan izin Zone &gt; Zone &gt; Read, dan Zone &gt; Analytics &gt; Read untuk menu Trafik. Pilih hanya domain yang dikelola di sini.</li>
+<li>Untuk Cloudflare Tunnel, tambahkan izin Account &gt; Cloudflare Tunnel &gt; Edit. Bila token bisa membuka lebih dari satu akun, isi juga <code>CP_CLOUDFLARE_ACCOUNT_ID</code>.</li>
 <li>Isi <code>CP_CLOUDFLARE_API_TOKEN</code> di <code>.env</code> server. Bila hanya untuk sertifikat, isi juga <code>CP_CLOUDFLARE_DNS_SYNC=false</code>.</li>
 <li>Jalankan ulang server. Di Docker: <code>docker compose up -d</code>.</li></ol>{% endset %}
 {% if cf.ready %}<details class="panel" {{ 'open' if cf.error }}><summary>Ganti token</summary><div class="panel-body">{{ langkah }}</div></details>

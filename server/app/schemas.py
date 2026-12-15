@@ -78,6 +78,7 @@ class ReportOut(BaseModel):
     config_hash: str
     traefik: dict[str, str] = Field(default_factory=dict,
                                     description="Update Traefik yang diminta admin: image, request")
+    tunnel: dict[str, str] | None = Field(None, description="Token cloudflared; kosong = cp-cloudflared dihapus")
 
 
 class ConfigOut(BaseModel):
@@ -101,6 +102,8 @@ class NodeOut(BaseModel):
     host_info: dict[str, Any]
     config_hash: str
     config_applied_hash: str
+    tunnel_enabled: bool
+    tunnel_name: str
     last_seen: datetime | None
     claim: str = Field(description="Terisi bila ada agent lain yang meminta memakai nama node ini")
     claim_from: str
@@ -157,6 +160,7 @@ class RouteBase(BaseModel):
     dns_internal: bool | None = None
     dns_public: bool | None = Field(None, description="Cloudflare menuju IP publik node")
     dns_private: bool | None = Field(None, description="Cloudflare menuju IP internal node, tanpa proxy")
+    dns_tunnel: bool | None = Field(None, description="Cloudflare lewat tunnel node (aktifkan dulu di halaman node)")
     private_restrict: bool | None = Field(None, description="Route dns_private hanya menerima IP di CP_PRIVATE_RANGES")
     dns_proxied: bool | None = None
     enabled: bool | None = None
@@ -177,8 +181,8 @@ class RouteBase(BaseModel):
 
     @model_validator(mode="after")
     def _one_cloudflare_target(self):
-        if self.dns_public and self.dns_private:
-            raise ValueError("pilih salah satu: dns_public atau dns_private")
+        if sum(bool(x) for x in (self.dns_public, self.dns_private, self.dns_tunnel)) > 1:
+            raise ValueError("pilih salah satu: dns_public, dns_private, atau dns_tunnel")
         return self
 
 
@@ -224,6 +228,7 @@ class RouteOut(BaseModel):
     dns_internal: bool
     dns_public: bool
     dns_private: bool
+    dns_tunnel: bool
     private_restrict: bool
     dns_proxied: bool | None
     updated_at: datetime

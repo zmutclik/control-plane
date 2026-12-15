@@ -37,6 +37,8 @@ Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ad
      - **Private** (`dns_private`): menuju IP internal VM, tanpa proxy. Traefik hanya menerima pengunjung dari
        `CP_PRIVATE_RANGES` (LAN + Tailscale), kecuali `private_restrict` dimatikan
      - **Publik** (`dns_public`): menuju IP publik VM, bisa *proxied*
+     - **Publik lewat tunnel** (`dns_tunnel`): CNAME ke Cloudflare Tunnel node, selalu *proxied*. Lihat
+       [Cloudflare Tunnel](#cloudflare-tunnel)
    - **DNS node** (seperti MagicDNS Tailscale, aktif bila `CP_NODE_DNS_DOMAIN` diisi): setiap node yang
      disetujui mendapat route `dns-node` untuk `<nama-node>.<domain>` (nama node dijadikan label DNS yang sah: huruf
      kecil, karakter lain menjadi `-`). Bawaannya tanpa tujuan: hanya record Pi-hole dan Cloudflare private menuju IP
@@ -77,7 +79,8 @@ labels:
 
 # Pengaturan DNS per container
   - control-plane.dns.internal=true   # Pi-hole  (default false, domainnya harus ada di CP_PIHOLE_DOMAINS)
-  - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas public)
+  - control-plane.dns.private=true    # Cloudflare ke IP internal (default false, menang atas tunnel dan public)
+  - control-plane.dns.tunnel=true     # Cloudflare lewat tunnel node (default false, menang atas public)
   - control-plane.private.restrict=true  # route private hanya untuk LAN/Tailscale (default true)
   - control-plane.dns.public=true     # Cloudflare ke IP publik (default false)
   - control-plane.dns.proxied=true    # awan oranye Cloudflare
@@ -145,6 +148,36 @@ Daftar akses (menu **Akses**, tabel `access_lists`) dipasang di route lewat `acc
 Cloudflare, bukan IP pengunjung. Daftar akses yang masih dipakai route tidak bisa dihapus, dan **Kembalikan ke nilai
 label** melepas daftar akses dari route itu. API: `GET /api/access-lists` (tanpa hash), `access_list_id` di
 `POST/PATCH /api/routes` (`null` = terbuka).
+
+## Cloudflare Tunnel
+
+Route bisa dibuka dari internet tanpa IP publik dan tanpa membuka port, satu tunnel per node.
+
+1. Token `CP_CLOUDFLARE_API_TOKEN` perlu izin tambahan **Account > Cloudflare Tunnel > Edit**. Bila token bisa
+   membuka lebih dari satu akun, isi juga `CP_CLOUDFLARE_ACCOUNT_ID`.
+2. Di halaman node, tab **Tunnel**, klik **Aktifkan tunnel**. Server membuat tunnel `cp-<node>-xxxxxx` (dikelola dari
+   Cloudflare, `config_src: cloudflare`) dan menyimpan tokennya terenkripsi seperti private key sertifikat.
+3. Agent menerima token di jawaban laporan, lalu menjalankan container `cp-cloudflared`
+   (`cloudflare/cloudflared:latest`, ganti lewat `CP_CLOUDFLARED_IMAGE`) di jaringan host. Token lewat environment;
+   label `control-plane.tunnel` hanya berisi hash-nya. Container tanpa label itu tidak pernah diubah agent.
+4. Route dengan **Publik lewat tunnel** menghasilkan:
+   - ingress tunnel `hostname -> http://127.0.0.1:<CP_TUNNEL_PORT>` (dikirim saat sync DNS, hanya bila berubah) dan
+     aturan terakhir `http_status:404`,
+   - CNAME `hostname -> <tunnel-id>.cfargotunnel.com` (proxied) lewat sync DNS biasa,
+   - router Traefik tambahan `<route>-cp-tunnel` di entrypoint `cp-tunnel`, tanpa TLS (sudah di Cloudflare).
+
+Entrypoint `cp-tunnel` hanya mendengar di `127.0.0.1` (port `CP_TUNNEL_PORT`, default `8099`) dan mempercayai
+`X-Forwarded-For` dari situ. Aturan IP daftar akses untuk router tunnel menjadi `cp-access-<id>-ip-tunnel` dengan
+`ipStrategy.excludedIPs` loopback, jadi yang diperiksa IP asli pengunjung (alamat paling kanan dari Cloudflare).
+`ClientIP()` di rule router tidak membaca header, jadi daftar akses *Satisfy Any* lewat tunnel selalu meminta login;
+dari LAN, IP yang diizinkan tetap cukup. Node yang dipasang sebelum fitur ini perlu menjalankan ulang perintah
+pemasangan supaya Traefik punya entrypoint `cp-tunnel` (agent melaporkannya sebagai `tunnel_port`).
+
+**Matikan tunnel** menghapus token (agent menghapus `cp-cloudflared`), memutus koneksi, lalu menghapus tunnel di
+Cloudflare; bila gagal, dicoba lagi tiap sync DNS. Menghapus node ikut menghapus tunnel-nya. Pindah dari Publik ke
+tunnel (atau sebaliknya): record lama dihapus dulu sebelum yang baru dibuat, karena Cloudflare menolak CNAME selama
+masih ada record A dengan nama sama. Sertifikat gratis Cloudflare hanya mencakup satu tingkat subdomain
+(`app.domain.id`, bukan `app.rs.domain.id`).
 
 ## Coba di lab (satu mesin)
 
@@ -318,6 +351,7 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_DNS_ADOPT_EXISTING` | `false` | Ambil alih record manual yang bentrok |
 | `CP_CLOUDFLARE_API_TOKEN` | kosong | Izin: Zone:Read + DNS:Edit (+ Analytics:Read untuk trafik DNS) |
 | `CP_CLOUDFLARE_DNS_SYNC` | `true` | `false` = token hanya untuk sertifikat, record DNS tidak dikelola |
+| `CP_CLOUDFLARE_ACCOUNT_ID` | kosong | Akun untuk Cloudflare Tunnel. Kosong = satu-satunya akun yang bisa dibuka token |
 | `CP_ACME_DIRECTORY` | Let's Encrypt produksi | Ganti ke URL staging untuk percobaan |
 | `CP_ACME_DNS_WAIT` | `20` | Detik menunggu record TXT tersebar |
 | `CP_CLOUDFLARE_PROXIED_DEFAULT` | `false` | |
@@ -339,6 +373,8 @@ cd server && CP_SECRET_KEY=... python -m app.backup control-plane-2026-12-13-070
 | `CP_INTERNAL_IP` | deteksi otomatis | IP untuk record Pi-hole |
 | `CP_PUBLIC_IP` / `CP_DETECT_PUBLIC_IP` | kosong / `false` | IP untuk record Cloudflare |
 | `CP_HTTP_PORT` / `CP_HTTPS_PORT` | `80` / `443` | Port Traefik di VM |
+| `CP_TUNNEL_PORT` | `8099` | Port entrypoint `cp-tunnel` Traefik, hanya di `127.0.0.1` |
+| `CP_CLOUDFLARED_IMAGE` | `cloudflare/cloudflared:latest` | Image untuk `cp-cloudflared` |
 | `CP_DOCKER_NETWORK` | `proxy` | Network yang dipakai Traefik |
 | `CP_TRAEFIK_FILE` | `/etc/traefik/dynamic/control-plane.yml` | File yang ditulis agent |
 | `CP_INTERVAL` | `15` | Detik antar laporan |
