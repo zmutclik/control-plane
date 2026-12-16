@@ -149,3 +149,89 @@ def token_zones(token: str) -> list[str]:
         finally:
             provider.close()
     return _checked[2]
+
+
+_perms: tuple[tuple[str, str], float, list[dict]] = (("", ""), 0.0, [])
+_NONE_ID = "0" * 32  # id record/tunnel yang tidak ada: izin tulis dicoba tanpa mengubah apa pun
+_NONE_TUNNEL = "00000000-0000-0000-0000-000000000000"
+
+
+def _denied(r: httpx.Response) -> str:
+    """Pesan bila Cloudflare menolak karena izin token kurang, kosong bila izinnya ada."""
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    errors = [e for e in data.get("errors") or [] if isinstance(e, dict)]
+    if r.status_code in (401, 403) or any(e.get("code") in (9109, 10000) for e in errors):
+        return "; ".join(str(e.get("message", "")) for e in errors) or f"HTTP {r.status_code}"
+    return ""
+
+
+def check_permissions(token: str, account_id: str = "", client: httpx.Client | None = None) -> list[dict]:
+    """Izin token yang dipakai control-plane: [{name, ok, why, detail, optional}]. ok None = tidak bisa diperiksa.
+
+    Izin tulis dicoba ke record dan tunnel yang tidak ada, jadi tidak ada yang berubah di Cloudflare.
+    Hasilnya diingat 5 menit; kegagalan jaringan tidak diingat.
+    """
+    global _perms
+    key = (token, account_id)
+    if _perms[0] == key and time.time() - _perms[1] < 300:
+        return _perms[2]
+    p = CloudflareProvider(token, client=client or httpx.Client(base_url=API, timeout=8))
+    http = p.http
+    out: list[dict] = []
+
+    def add(name: str, why: str, ok: bool | None, detail: str = "") -> None:
+        out.append({"name": name, "why": why, "ok": ok, "detail": detail, "optional": "boleh tidak ada" in why})
+
+    try:
+        try:
+            zones = p.zones()
+        except CloudflareError as e:
+            zones = {}
+            add("Zone > Zone > Read", "Melihat domain", False, str(e)[:200])
+        else:
+            add("Zone > Zone > Read", "Melihat domain", bool(zones),
+                ", ".join(sorted(zones)) if zones else "Tidak ada domain yang bisa dibuka token ini")
+
+        no_read, no_edit, no_stats = [], [], []
+        until = time.strftime("%Y-%m-%dT%H:00:00Z", time.gmtime())
+        since = time.strftime("%Y-%m-%dT%H:00:00Z", time.gmtime(time.time() - 3600))
+        for name, zid in sorted(zones.items()):
+            if _denied(http.get(f"/zones/{zid}/dns_records", params={"per_page": 1})):
+                no_read.append(name)
+            if _denied(http.put(f"/zones/{zid}/dns_records/{_NONE_ID}", json={
+                    "type": "TXT", "name": f"cp-check.{name}", "content": "control-plane", "ttl": 60})):
+                no_edit.append(name)
+            try:
+                p.dns_analytics(zid, since, until, limit=1)
+            except CloudflareError as e:
+                no_stats.append(f"{name} ({str(e)[:80]})")
+        if zones:
+            missing = sorted({*no_read, *no_edit})
+            add("Zone > DNS > Edit", "Record DNS dan sertifikat Let's Encrypt", not missing,
+                f"Kurang untuk {', '.join(missing)}" if missing else "Semua domain")
+            add("Zone > Analytics > Read", "Menu Trafik (boleh tidak ada)", not no_stats,
+                f"Kurang untuk {', '.join(no_stats)}" if no_stats else "Semua domain")
+
+        why = "Cloudflare Tunnel (boleh tidak ada bila tidak dipakai)"
+        account = account_id
+        if not account:
+            r = http.get("/accounts", params={"per_page": 50})
+            accounts = (r.json().get("result") or []) if r.status_code == 200 else []
+            if len(accounts) == 1:
+                account = accounts[0]["id"]
+            elif accounts:
+                add("Account > Cloudflare Tunnel > Edit", why, None,
+                    f"Token bisa membuka {len(accounts)} akun. Isi CP_CLOUDFLARE_ACCOUNT_ID supaya bisa diperiksa")
+            else:
+                add("Account > Cloudflare Tunnel > Edit", why, False, "Token tidak bisa membuka akun mana pun")
+        if account:
+            msg = _denied(http.put(f"/accounts/{account}/cfd_tunnel/{_NONE_TUNNEL}/configurations",
+                                   json={"config": {"ingress": [{"service": "http_status:404"}]}}))
+            add("Account > Cloudflare Tunnel > Edit", why, not msg, msg[:200])
+    finally:
+        p.close()
+    _perms = (key, time.time(), out)
+    return out

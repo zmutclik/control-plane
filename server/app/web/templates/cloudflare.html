@@ -8,6 +8,12 @@
 <div><dt>Domain</dt><dd>{{ cf.zones|join(', ') or '-' }}</dd></div>
 <div><dt>Record DNS</dt><dd><span class="st {{ 'ok' if cf.dns }}">{{ 'Aktif' if cf.dns else 'Mati' }}</span></dd></div>
 {% if cf.dns %}<div><dt>Dipakai route</dt><dd>{{ cf_routes|map(attribute='name')|unique|join(', ') or 'Belum ada, pilih Private, Publik, atau Publik lewat tunnel di halaman route' }}</dd></div>{% endif %}</dl></div></section>{% endif %}
+{% if cf.perms %}<section class="panel"><div class="panel-head"><div><h2>Izin token</h2><p>Diperiksa tanpa mengubah apa pun di Cloudflare. Hasilnya diingat 5 menit.</p></div></div>
+<div class="scroll"><table class="cards"><thead><tr><th>Izin</th><th>Status</th><th>Untuk</th><th>Keterangan</th></tr></thead><tbody>
+{% for p in cf.perms %}<tr><td class="name">{{ p.name }}</td>
+<td data-l="Status"><span class="st {{ 'ok' if p.ok else 'warn' if p.ok is none or p.optional else 'bad' }}">{{ 'Ada' if p.ok else 'Tidak diperiksa' if p.ok is none else 'Kurang' }}</span></td>
+<td data-l="Untuk">{{ p.why }}</td><td data-l="Keterangan" class="mute">{{ p.detail or '-' }}</td></tr>
+{% endfor %}</tbody></table></div></section>{% endif %}
 {% set langkah %}<ol style="margin:0;padding-left:20px">
 <li>Di <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">halaman API Tokens</a>, buat token dari template "Edit zone DNS". Jangan pakai Global API Key.</li>
 <li>Tambahkan izin Zone &gt; Zone &gt; Read, dan Zone &gt; Analytics &gt; Read untuk menu Trafik. Pilih hanya domain yang dikelola di sini.</li>

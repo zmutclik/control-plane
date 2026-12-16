@@ -14,7 +14,7 @@ from app.acme_client import AcmeError
 from app.config import get_settings
 from app.db import SessionLocal
 from app.dns import cloudflare
-from app.dns.cloudflare import CloudflareProvider
+from app.dns.cloudflare import CloudflareProvider, check_permissions
 from app.dns.sync import build_providers
 from app.main import app
 from app.models import AcmeOrder, AppSetting, Certificate, utcnow
@@ -23,6 +23,9 @@ from app.models import AcmeOrder, AppSetting, Certificate, utcnow
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     monkeypatch.setattr(cloudflare, "token_zones", lambda token: ["rs.id"])
+    monkeypatch.setattr(cloudflare, "check_permissions", lambda token, account="": [
+        {"name": "Zone > DNS > Edit", "why": "Record DNS", "ok": True, "detail": "Semua domain", "optional": False},
+        {"name": "Account > Cloudflare Tunnel > Edit", "why": "Tunnel (boleh tidak ada)", "ok": False, "detail": "", "optional": True}])
     monkeypatch.setattr(get_settings(), "cloudflare_api_token", "tok-rahasia")
     monkeypatch.setattr(acme_worker._trigger, "set", lambda: None)  # worker dijalankan manual di tes
     monkeypatch.setattr(get_settings(), "secret_key", "rahasia")
@@ -182,6 +185,7 @@ def test_pages_show_token_and_dns_state(client, monkeypatch):
     url = "/ui/certificates/cloudflare"
     page = client.get(url).text
     assert "Terhubung" in page and "rs.id" in page and ">Aktif<" in page
+    assert "Izin token" in page and "Zone &gt; DNS &gt; Edit" in page and 'class="st warn">Kurang' in page
     assert "Belum dibuat untuk app" in client.get("/ui/dns").text
 
     monkeypatch.setattr(get_settings(), "cloudflare_dns_sync", False)
@@ -193,3 +197,34 @@ def test_pages_show_token_and_dns_state(client, monkeypatch):
     page = client.get(url).text
     assert "Belum diatur" in page and "Cara menghubungkan" in page
     assert "Hubungkan Cloudflare" in client.get("/ui/dns").text
+
+
+def test_check_permissions_without_changing_anything():
+    """Izin tulis dicoba ke id yang tidak ada: 403 berarti kurang, 404 berarti ada."""
+    seen = []
+
+    def handler(req):
+        path = req.url.path
+        seen.append((req.method, path))
+        if path.endswith("/zones"):
+            return httpx.Response(200, json={"success": True, "result": [{"name": "rs.id", "id": "z1"}, {"name": "b.id", "id": "z2"}]})
+        if path == "/v4/graphql":
+            return httpx.Response(200, json={"data": None, "errors": [{"message": "not authorized"}]})
+        if path.endswith("/accounts"):
+            return httpx.Response(200, json={"success": True, "result": [{"id": "acc"}]})
+        if "/z2/" in path and req.method == "PUT":
+            return httpx.Response(403, json={"success": False, "errors": [{"code": 10000, "message": "Authentication error"}]})
+        if "cfd_tunnel" in path:
+            return httpx.Response(404, json={"success": False, "errors": [{"code": 1002, "message": "tunnel not found"}]})
+        if req.method == "PUT":
+            return httpx.Response(404, json={"success": False, "errors": [{"code": 81044, "message": "Record does not exist."}]})
+        return httpx.Response(200, json={"success": True, "result": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://cf/v4")
+    got = {p["name"]: p for p in check_permissions("tok-cek", client=client)}
+    assert got["Zone > Zone > Read"]["ok"]
+    assert got["Zone > DNS > Edit"]["ok"] is False and "b.id" in got["Zone > DNS > Edit"]["detail"]
+    assert got["Zone > Analytics > Read"]["ok"] is False and got["Zone > Analytics > Read"]["optional"]
+    assert got["Account > Cloudflare Tunnel > Edit"]["ok"]
+    assert {m for m, p in seen if p != "/v4/graphql"} <= {"GET", "PUT"}
+    assert all(p.endswith(("/" + "0" * 32, "-000000000000/configurations")) for m, p in seen if m == "PUT")

@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote
 
+import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -771,7 +772,7 @@ def certificates_page(request: Request, db: Session = Depends(get_db)):
 def _cf_state(check: bool = False) -> dict:
     """Keadaan token dari env. check=True ikut bertanya ke Cloudflare, jadi hanya untuk halaman yang membutuhkannya."""
     s = get_settings()
-    state = {"ready": bool(s.cloudflare_api_token), "dns": s.cloudflare_dns_on, "zones": [], "error": ""}
+    state = {"ready": bool(s.cloudflare_api_token), "dns": s.cloudflare_dns_on, "zones": [], "error": "", "perms": []}
     if check and state["ready"]:
         try:
             state["zones"] = cloudflare.token_zones(s.cloudflare_api_token)
@@ -785,7 +786,13 @@ def _cf_state(check: bool = False) -> dict:
 
 @router.get("/ui/certificates/cloudflare")
 def cloudflare_page(request: Request, db: Session = Depends(get_db)):
-    return templates.TemplateResponse(request, "cloudflare.html", {"cf": _cf_state(check=True), "cf_routes": _cf_routes(db)})
+    s, cf = get_settings(), _cf_state(check=True)
+    if cf["zones"]:
+        try:
+            cf["perms"] = cloudflare.check_permissions(s.cloudflare_api_token, s.cloudflare_account_id)
+        except httpx.HTTPError as e:
+            cf["error"] = f"Izin token tidak bisa diperiksa, Cloudflare tidak bisa dihubungi. {str(e)[:200]}"
+    return templates.TemplateResponse(request, "cloudflare.html", {"cf": cf, "cf_routes": _cf_routes(db)})
 
 
 def _le_page(request: Request, db: Session, domains: str | None = None, node_ids: list[int] | None = None,
