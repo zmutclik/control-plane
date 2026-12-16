@@ -21,12 +21,13 @@ from ..certs import CertError, best_certificate
 from ..config import get_settings
 from ..db import get_db
 from ..dns import cloudflare
+from ..dns.entries import EntryError, delete_entry, save_entry
 from ..dns import sync as dns_sync
 from ..dns import traffic as dns_traffic
 from ..installer import public_url
 from ..inventory import audit, node_config, refresh_node_config, resolve_claim
 from ..labels import hosts_from_rule
-from ..models import AccessList, AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
+from ..models import AccessList, AcmeOrder, AuditLog, Certificate, DnsEntry, DnsRecord, Node, Route, utcnow
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
@@ -202,6 +203,8 @@ _OK = {
     "restored": "Cadangan dipulihkan. Node kembali online setelah agent melapor, biasanya kurang dari 1 menit.",
     "dns": "Sync DNS selesai.",
     "dns-moved": "Hostname dipindahkan. DNS menyusul dalam beberapa detik.",
+    "dns-entry": "DNS disimpan. Record dibuat dalam beberapa detik.",
+    "dns-entry-deleted": "DNS dihapus.",
     "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, kirim lagi lewat menu Sertifikat.",
     "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
     "traefik": "Permintaan update dikirim ke agent.",
@@ -244,7 +247,8 @@ AUDIT_NAMES = {
     "node.claim.approve": "Agent pengganti disetujui", "node.claim.reject": "Agent pengganti ditolak",
     "access.save": "Daftar akses disimpan", "access.delete": "Daftar akses dihapus",
     "tunnel.create": "Tunnel dibuat", "tunnel.enable": "Tunnel diaktifkan", "tunnel.disable": "Tunnel dimatikan",
-    "tunnel.delete": "Tunnel dihapus",
+    "tunnel.delete": "Tunnel dihapus", "dns.entry.create": "DNS ditambahkan", "dns.entry.update": "DNS diubah",
+    "dns.entry.delete": "DNS dihapus",
 }
 templates.env.globals.update(
     audit_names=AUDIT_NAMES, online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
@@ -931,7 +935,7 @@ def _host_routes(db: Session) -> dict[str, list[Route]]:
 
 
 @router.get("/ui/dns")
-def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = False, busy: bool = False):
+def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = False, busy: bool = False, error: str = ""):
     records = list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
     s = get_settings()
     active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": s.cloudflare_dns_on}
@@ -939,7 +943,8 @@ def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = Fal
     errors = last.errors if last else []
     return templates.TemplateResponse(request, "dns.html", {
         "error": "Sync DNS lain sedang berjalan. Muat ulang halaman ini sebentar lagi." if busy
-                 else "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else "",
+                 else "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else error,
+        "entries": list(db.scalars(select(DnsEntry).order_by(DnsEntry.hostname))), "dns_removal": _dns_removal(),
         "failing": {p for p in active if any(e.startswith(f"[{p}]") for e in errors)},
         "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
         "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
@@ -967,6 +972,27 @@ def dns_move(
     if not dns_sync.move_hostname(db, get_settings(), provider, name, node_id, user):
         raise HTTPException(409, "node itu tidak sedang meminta hostname ini")
     return _back("/ui/dns?ok=dns-moved")
+
+
+@router.post("/ui/dns/entries")
+def dns_entry_save(
+    hostname: str = Form(""), ip: str = Form(""), pihole: bool = Form(False), cloudflare: bool = Form(False),
+    proxied: bool = Form(False), db: Session = Depends(get_db), user: str = Depends(require_admin),
+):
+    try:
+        save_entry(db, hostname, ip, pihole, cloudflare, proxied, user)
+    except EntryError as e:
+        return _back("/ui/dns?error=" + quote(str(e)) + "#tambah")
+    return _back("/ui/dns?ok=dns-entry#tambah")
+
+
+@router.post("/ui/dns/entries/{entry_id}/delete")
+def dns_entry_delete(entry_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
+    e = db.get(DnsEntry, entry_id)
+    if e is None:
+        raise HTTPException(404)
+    delete_entry(db, e, user)
+    return _back("/ui/dns?ok=dns-entry-deleted#tambah")
 
 
 TRAFFIC_NAMES = {"pihole": "Lokal", "cloudflare": "Publik"}

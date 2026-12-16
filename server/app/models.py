@@ -313,6 +313,20 @@ class DnsRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class DnsEntry(Base):
+    """DNS tambahan untuk server tanpa agent: hostname -> IP, diisi admin. Hostname ini tidak bisa diminta node."""
+
+    __tablename__ = "dns_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hostname: Mapped[str] = mapped_column(String(255), unique=True)
+    ip: Mapped[str] = mapped_column(String(64))
+    pihole: Mapped[bool] = mapped_column(Boolean, default=True)
+    cloudflare: Mapped[bool] = mapped_column(Boolean, default=False)
+    proxied: Mapped[bool] = mapped_column(Boolean, default=False)  # hanya untuk IP publik
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class HostnameOwner(Base):
     """Node yang berhak atas DNS sebuah hostname. Node lain tidak bisa merebutnya lewat label container."""
 

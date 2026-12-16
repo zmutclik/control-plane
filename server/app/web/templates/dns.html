@@ -3,6 +3,7 @@
 {% block title %}DNS - control-plane{% endblock %}
 {% block content %}
 {% set pihole = s.pihole_url and s.pihole_password %}
+{% set entry_hosts = entries|map(attribute='hostname')|list %}
 <div class="head"><div><h1>DNS</h1><p>Hostname route aktif didaftarkan otomatis tiap {{ s.dns_sync_interval }} detik.</p></div>
 {% if pihole or cf %}<form method="post" action="/ui/dns/sync" data-op><button class="btn primary">Sync sekarang</button></form>{% endif %}</div>
 
@@ -28,12 +29,28 @@
 <ul class="log">{% for e in last.errors %}<li class="t-bad">{{ e }}</li>{% endfor %}{% for a in last.actions %}<li>{{ a }}</li>{% endfor %}<li class="mute">{{ last.started.strftime('%Y-%m-%d %H:%M:%S') }} (waktu server)</li></ul></details>
 {% endif %}
 
+<section class="panel" id="tambah"><div class="panel-head"><div><h2>DNS tambahan</h2><p>Untuk server tanpa agent. Hostname di sini tidak bisa diambil route node.</p></div></div>
+{% if entries %}<div class="scroll"><table class="cards"><thead><tr><th>Hostname</th><th>IP</th><th>Ke</th><th></th></tr></thead><tbody>
+{% for e in entries %}<tr><td class="name">{{ e.hostname }}{% if host_routes.get(e.hostname) %}<span class="sub">juga dipakai route {{ host_routes[e.hostname]|map(attribute='name')|join(', ') }}, DNS-nya diabaikan</span>{% endif %}</td>
+<td data-l="IP" class="num">{{ e.ip }}</td>
+<td data-l="Ke">{{ 'Pi-hole' if e.pihole }}{{ ', ' if e.pihole and e.cloudflare }}{{ 'Cloudflare' if e.cloudflare }}{{ ' lewat proxy' if e.proxied }}</td>
+<td><form method="post" action="/ui/dns/entries/{{ e.id }}/delete" data-confirm="Hapus DNS {{ e.hostname }}?" data-detail="{{ dns_removal }}" data-action="Hapus"><button class="btn small danger">Hapus</button></form></td></tr>
+{% endfor %}</tbody></table></div>{% endif %}
+<div class="panel-body"><form method="post" action="/ui/dns/entries" class="fields">
+<div class="field"><label for="de-h">Hostname</label><input type="text" id="de-h" name="hostname" required placeholder="nas.rs.local" aria-describedby="de-h-h"><p class="hint" id="de-h-h">Isi hostname yang sudah ada untuk mengubahnya.</p></div>
+<div class="field"><label for="de-ip">IP</label><input type="text" id="de-ip" name="ip" required placeholder="10.0.0.20"></div>
+<label class="check"><input type="checkbox" name="pihole" value="true" checked><span>Pi-hole</span></label>
+<label class="check"><input type="checkbox" name="cloudflare" value="true" {{ 'disabled' if not cf }}><span>Cloudflare{% if not cf %}<span>Cloudflare belum aktif.</span>{% endif %}</span></label>
+<label class="check"><input type="checkbox" name="proxied" value="true" {{ 'disabled' if not cf }}><span>Lewat proxy Cloudflare<span>Hanya untuk IP publik.</span></span></label>
+<div class="actions"><button class="btn primary">Simpan</button></div>
+</form></div></section>
+
 <section class="panel"><div class="panel-head"><div><h2>Record</h2>{% if not s.dns_delete_stale %}<p>Record lama tidak dihapus otomatis.</p>{% endif %}</div>
 {% if records %}<div class="filter" data-filter="#tbl-dns" data-none="#none-dns"><input type="search" placeholder="Cari hostname atau IP" aria-label="Cari record"></div>{% endif %}</div>
 {% if records %}<div class="scroll"><table class="cards" id="tbl-dns"><thead><tr><th>Hostname</th><th>Menuju</th><th>Route</th><th>Diperbarui</th></tr></thead><tbody>
 {% for name, rs in records|groupby('name') %}<tr><td>{{ m.host_link(name, (urls or {}).get(name)) }}</td>
 <td data-l="Menuju"><span>{% for d in rs %}<span class="blk"><span class="num">{{ d.content }}</span> <span class="mute">{{ d.type }}, {{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}.get(d.provider, d.provider) }}{{ ' lewat proxy' if d.proxied }}</span></span>{% endfor %}</span></td>
-<td data-l="Route"><span>{% for r in (host_routes or {}).get(name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" class="blk">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', DNS node' if r.source == 'node' }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
+<td data-l="Route"><span>{% for r in (host_routes or {}).get(name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" class="blk">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', DNS node' if r.source == 'node' }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}<span class="mute">{{ 'DNS tambahan' if name in entry_hosts else '-' }}</span>{% endfor %}</span></td>
 <td data-l="Diperbarui" class="mute">{{ m.waktu(rs|map(attribute='updated_at')|max) }}</td></tr>
 {% endfor %}
 </tbody></table></div><div class="empty" id="none-dns" hidden><h3>Tidak ada record yang cocok</h3></div>
