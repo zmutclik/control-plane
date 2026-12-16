@@ -320,30 +320,23 @@ def test_node_dns_like_magicdns(client, db, monkeypatch):
     assert pi.records == cf.records == {}
 
 
-def test_dns_entry_without_agent(client, db):
-    """DNS tambahan untuk server tanpa agent: menang atas route node, dan bisa diubah lalu dihapus."""
-    _setup(client)  # node meminta app.rs.local lewat label
-    r = client.post("/ui/dns/entries", auth=ADMIN, data={"hostname": "App.rs.local", "ip": "10.0.0.20", "pihole": "true"},
-                    follow_redirects=False)
-    assert "ok=dns-entry" in r.headers["location"]
-    client.post("/ui/dns/entries", auth=ADMIN, data={"hostname": "nas.rsud.go.id", "ip": "45.10.10.9",
-                                                     "cloudflare": "true", "proxied": "true"})
+def test_dns_only_route_to_other_server(client, db):
+    """Route manual tanpa tujuan (DNS saja) dengan IP server lain: tidak ke Traefik, DNS menuju IP itu."""
+    token = register(client)
+    report(client, token, [], public_ip="203.0.113.5")
+    r = client.post("/ui/nodes/1/routes", auth=ADMIN, follow_redirects=False, data={
+        "name": "nas", "hostnames": "nas.rsud.go.id", "dns_ip": "10.0.0.20", "dns_internal": "true", "cf_target": "private"})
+    assert "ok=created" in r.headers["location"]
+    route = db.scalar(select(Route).where(Route.name == "nas"))
+    assert not route.has_target and route.dns_ip == "10.0.0.20"
+    assert "nas.rsud.go.id" not in client.get("/api/nodes/1/config", auth=ADMIN).text
+
     pi, cf = FakeProvider("pihole"), FakeProvider("cloudflare", zone="rsud.go.id")
     run_sync(db, Settings(), [pi, cf])
-    got = {(x.name, x.content, x.proxied) for x in [*pi.records.values(), *cf.records.values()]}
-    assert ("app.rs.local", "10.0.0.20", False) in got
-    assert ("nas.rsud.go.id", "45.10.10.9", True) in got
-    assert not dns_sync.hostname_conflicts(db, Settings())
-    page = client.get("/ui/dns", auth=ADMIN).text
-    assert "nas.rsud.go.id" in page and "DNS tambahan" in page
+    assert {(x.name, x.content) for x in pi.records.values()} == {("nas.rsud.go.id", "10.0.0.20")}
+    assert {(x.name, x.content, x.proxied) for x in cf.records.values()} == {("nas.rsud.go.id", "10.0.0.20", False)}
 
-    # proxy untuk IP private ditolak, IPv6 ditolak
-    for ip, extra in (("10.0.0.5", {"cloudflare": "true", "proxied": "true"}), ("::1", {"pihole": "true"})):
-        r = client.post("/ui/dns/entries", auth=ADMIN, data={"hostname": "x.rs.local", "ip": ip, **extra}, follow_redirects=False)
-        assert "error=" in r.headers["location"]
-
-    from app.models import DnsEntry
-    e = db.scalar(select(DnsEntry).where(DnsEntry.hostname == "app.rs.local"))
-    client.post(f"/ui/dns/entries/{e.id}/delete", auth=ADMIN)
-    db.expire_all()
-    assert db.scalar(select(DnsEntry).where(DnsEntry.hostname == "app.rs.local")) is None
+    # IP salah ditolak; IP kosong = IP node
+    r = client.post(f"/ui/routes/{route.id}", auth=ADMIN, data={"rule": route.rule, "dns_ip": "abc", "dns_internal": "true"},
+                    follow_redirects=False)
+    assert "error=" in r.headers["location"]

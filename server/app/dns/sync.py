@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..labels import hosts_from_rule
-from ..models import AuditLog, DnsEntry, DnsRecord, HostnameOwner, Node, Route, utcnow
+from ..models import AuditLog, DnsRecord, HostnameOwner, Node, Route, utcnow
 from ..validate import is_hostname, is_ip
 from .base import DesiredRecord, DnsProvider
 
@@ -155,7 +155,6 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
     Urut id node, sehingga node yang lebih dulu terdaftar menang bila seri. Nama node dipilih agent sendiri.
     """
     out: dict[str, dict[str, list[Claim]]] = {"pihole": {}, "cloudflare": {}}
-    manual = set(db.scalars(select(DnsEntry.hostname)))  # DNS tambahan selalu menang
 
     def put(provider: str, node: Node, trusted: bool, rec: DesiredRecord) -> None:
         claims = out[provider].setdefault(rec.name, [])
@@ -169,19 +168,16 @@ def _claims(db: Session, s: Settings) -> dict[str, dict[str, list[Claim]]]:
     nodes = db.scalars(select(Node).where(Node.status == "approved").order_by(Node.id)
                        .execution_options(populate_existing=True))  # jangan pakai route lama dari sesi
     for node in nodes:
-        ip_int = node.effective_internal_ip
         for r in node.routes:
             if not r.enabled:
                 continue
             for host in hosts_from_rule(r.rule):
-                if host in manual:
-                    continue
                 if not is_hostname(host):
                     log.warning("hostname %r di node %s tidak valid, DNS-nya dilewati", host, node.name)
                     continue
                 trusted = r.source != "label" or r.overridden
-                if r.dns_internal and is_ip(ip_int):
-                    put("pihole", node, trusted, DesiredRecord(host, ip_int))
+                if r.dns_internal and is_ip(r.internal_ip):
+                    put("pihole", node, trusted, DesiredRecord(host, r.internal_ip))
                 if r.cf_target == "tunnel":
                     if node.tunnel_on:  # tunnel hanya bekerja lewat proxy Cloudflare
                         put("cloudflare", node, trusted, DesiredRecord(host, node.tunnel_target, type="CNAME", proxied=True))
@@ -271,11 +267,6 @@ def desired_records(db: Session, s: Settings) -> dict[str, dict[tuple[str, str],
         _set_owner(db, provider, host, c.node.id)
         if c.allowed:
             out[provider][(host, c.record.type)] = c.record
-    for e in db.scalars(select(DnsEntry)):
-        if e.pihole:
-            out["pihole"][(e.hostname, "A")] = DesiredRecord(e.hostname, e.ip)
-        if e.cloudflare:
-            out["cloudflare"][(e.hostname, "A")] = DesiredRecord(e.hostname, e.ip, proxied=e.proxied)
     for x in conflicts:
         log.warning("[%s] %s milik node %s, permintaan node %s menunggu admin", x.provider, x.name, x.owner_name, x.node_name)
     return out

@@ -173,6 +173,8 @@ class Route(Base):
     # Hanya berlaku bila dns_private: Traefik menolak pengunjung di luar CP_PRIVATE_RANGES
     private_restrict: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     dns_proxied: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # None = default
+    # Route tanpa tujuan (DNS saja): IP server lain, misalnya server tanpa Docker. Kosong = IP node
+    dns_ip: Mapped[str] = mapped_column(String(64), default="", server_default="")
 
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -181,7 +183,7 @@ class Route(Base):
 
     @property
     def has_target(self) -> bool:
-        """False hanya untuk route DNS node yang belum diberi tujuan: DNS saja, tidak dikirim ke Traefik."""
+        """False untuk route DNS saja: tidak dikirim ke Traefik."""
         return bool(self.target_url or self.container_name)
 
     @property
@@ -190,9 +192,19 @@ class Route(Base):
         return "private" if self.dns_private else "tunnel" if self.dns_tunnel else "public" if self.dns_public else "none"
 
     @property
+    def own_ip(self) -> str:
+        """IP pengganti IP node, hanya untuk route DNS saja."""
+        return "" if self.has_target else self.dns_ip
+
+    @property
+    def internal_ip(self) -> str:
+        """IP untuk Pi-hole dan Cloudflare private."""
+        return self.own_ip or self.node.effective_internal_ip
+
+    @property
     def cf_ip(self) -> str:
-        """IP untuk record Cloudflare. Kosong bila tidak diminta atau IP node belum diketahui."""
-        return {"private": self.node.effective_internal_ip, "public": self.node.effective_public_ip}.get(self.cf_target, "")
+        """IP untuk record Cloudflare. Kosong bila tidak diminta atau IP belum diketahui."""
+        return {"private": self.internal_ip, "public": self.own_ip or self.node.effective_public_ip}.get(self.cf_target, "")
 
 
 class AccessList(Base):
@@ -311,20 +323,6 @@ class DnsRecord(Base):
     proxied: Mapped[bool] = mapped_column(Boolean, default=False)
     external_id: Mapped[str] = mapped_column(String(128), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-
-
-class DnsEntry(Base):
-    """DNS tambahan untuk server tanpa agent: hostname -> IP, diisi admin. Hostname ini tidak bisa diminta node."""
-
-    __tablename__ = "dns_entries"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    hostname: Mapped[str] = mapped_column(String(255), unique=True)
-    ip: Mapped[str] = mapped_column(String(64))
-    pihole: Mapped[bool] = mapped_column(Boolean, default=True)
-    cloudflare: Mapped[bool] = mapped_column(Boolean, default=False)
-    proxied: Mapped[bool] = mapped_column(Boolean, default=False)  # hanya untuk IP publik
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class HostnameOwner(Base):

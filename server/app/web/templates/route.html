@@ -2,7 +2,7 @@
 {% import "_macros.html" as m with context %}
 {% block title %}{{ r.name }} - control-plane{% endblock %}
 {% block content %}
-{% set st = route_state(r) %}{% set kind = 'url' if r.target_url else 'container' if r.has_target or r.source != 'node' else 'none' %}
+{% set st = route_state(r) %}{% set kind = 'url' if r.target_url else 'container' if r.container_name else 'none' %}
 <div class="head"><div><p class="crumb"><a href="/ui/nodes">Node</a> / <a href="/ui/nodes/{{ r.node_id }}#route">{{ r.node.name }}</a> / {{ r.name }}</p>
 <div class="title"><h1>{{ r.name }}</h1>{{ m.status_route(r) }}</div>{% if st.level != 'ok' %}<p>{{ st.help }}</p>{% endif %}</div></div>
 
@@ -23,7 +23,7 @@
 {% if r.source != 'node' %}<div class="field" data-hosts hidden><label for="hosts">Hostname</label><input type="text" id="hosts" pattern="\s*[A-Za-z0-9._\-]+(\s*,\s*[A-Za-z0-9._\-]+)*\s*" title="Hostname saja, tanpa http:// dan tanpa garis miring" autocomplete="off" spellcheck="false" aria-describedby="hosts-h"><p class="hint" id="hosts-h">Pisahkan dengan koma bila lebih dari satu. <button type="button" class="link" data-userule>Tulis aturan Traefik</button></p></div>
 <div class="field" data-rule><label for="rule">Aturan Traefik</label><input type="text" id="rule" name="rule" value="{{ r.rule }}" required spellcheck="false" style="font-family:var(--mono);font-size:14px" aria-describedby="rule-h"><p class="hint" id="rule-h">Contoh: <code>Host(`a.rs.local`) || Host(`b.rs.local`)</code></p></div>{% endif %}
 <fieldset><legend>Diteruskan ke</legend><div class="inline">
-{% if r.source == 'node' %}<label class="check"><input type="radio" name="target_kind" value="none" {{ 'checked' if kind == 'none' }}><span>Tidak ada (DNS saja)</span></label>{% endif %}
+<label class="check"><input type="radio" name="target_kind" value="none" {{ 'checked' if kind == 'none' }}><span>Tidak ada (DNS saja)</span></label>
 <label class="check"><input type="radio" name="target_kind" value="container" {{ 'checked' if kind == 'container' }}><span>Container</span></label>
 <label class="check"><input type="radio" name="target_kind" value="url" {{ 'checked' if kind == 'url' }}><span>Alamat lain (URL)</span></label></div></fieldset>
 <div data-kind="container" class="two">
@@ -32,6 +32,7 @@
 {% if r.container_name and r.container_name not in r.node.containers|map(attribute='name') %}<option value="{{ r.container_name }}" selected>{{ r.container_name }} (tidak ditemukan)</option>{% endif %}</select></div>
 <div class="field"><label for="cp">Port container</label><input type="text" id="cp" name="container_port" inputmode="numeric" pattern="[0-9]{1,5}" title="Angka port, misalnya 8080" value="{{ r.container_port or '' }}" placeholder="otomatis"></div></div>
 <div data-kind="url" class="field"><label for="tu">Alamat tujuan</label><input type="text" id="tu" name="target_url" required value="{{ r.target_url }}" pattern="\s*(https?|h2c)://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"></div>
+<div data-kind="none" class="field"><label for="dip">IP server</label><input type="text" id="dip" name="dns_ip" value="{{ r.dns_ip }}" inputmode="decimal" pattern="\s*[0-9.]+\s*" title="IPv4, misalnya 10.0.0.20" placeholder="{{ r.node.effective_internal_ip or '10.0.0.20' }}" aria-describedby="dip-h"><p class="hint" id="dip-h">Untuk server tanpa Docker. Kosongkan untuk memakai IP node.</p></div>
 <label class="check" data-target><input type="checkbox" name="skip_tls_verify" value="true" {{ 'checked' if r.skip_tls_verify }}><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
 </div></div></section>
 

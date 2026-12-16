@@ -167,8 +167,12 @@
 <div class="fields">
 <div class="field"><label for="u-name">Nama route</label><input type="text" id="u-name" name="name" required autofocus autocomplete="off" pattern="[A-Za-z0-9_\-]+" title="Huruf, angka, strip, atau garis bawah" placeholder="lis"></div>
 <div class="field"><label for="u-host">Hostname</label><input type="text" id="u-host" name="hostnames" required autocomplete="off" pattern="{{ host_pattern }}" title="Hostname saja, tanpa http:// dan tanpa garis miring" placeholder="lis.rs.local"><p class="hint">Pisahkan dengan koma bila lebih dari satu.</p></div>
-<div class="field"><label for="u-url">Alamat tujuan</label><input type="text" id="u-url" name="target_url" required autocomplete="off" pattern="\s*https?://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"><p class="hint">Harus bisa dijangkau dari VM {{ node.name }}.</p></div>
-<label class="check"><input type="checkbox" name="skip_tls_verify" value="true" checked><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
+<fieldset><legend>Diteruskan ke</legend><div class="inline">
+<label class="check"><input type="radio" name="target_kind" value="url" checked><span>Alamat lain (URL)</span></label>
+<label class="check"><input type="radio" name="target_kind" value="none"><span>Tidak ada (DNS saja)</span></label></div></fieldset>
+<div data-kind="url" class="field"><label for="u-url">Alamat tujuan</label><input type="text" id="u-url" name="target_url" required autocomplete="off" pattern="\s*https?://\S+\s*" title="Diawali http:// atau https://" placeholder="http://10.0.0.50:8080"><p class="hint">Harus bisa dijangkau dari VM {{ node.name }}.</p></div>
+<div data-kind="none" class="field"><label for="u-ip">IP server</label><input type="text" id="u-ip" name="dns_ip" inputmode="decimal" pattern="\s*[0-9.]+\s*" title="IPv4, misalnya 10.0.0.20" placeholder="{{ node.effective_internal_ip or '10.0.0.20' }}" aria-describedby="u-ip-h"><p class="hint" id="u-ip-h">Untuk server tanpa Docker. Kosongkan untuk memakai IP node.</p></div>
+<label class="check" data-target><input type="checkbox" name="skip_tls_verify" value="true" checked><span>Terima sertifikat buatan sendiri dari tujuan<span>Untuk tujuan <code>https://</code> seperti Proxmox. Sertifikatnya tidak diperiksa.</span></span></label>
 <label class="check"><input type="checkbox" name="dns_internal" value="true"><span>Daftarkan ke Pi-hole (jaringan internal){% if not node.effective_internal_ip %}<span>IP internal node belum diketahui.</span>{% endif %}</span></label>
 {{ m.pilih_cf(node, cf_dns) }}</div>
 <footer><button type="button" class="btn" data-close>Batal</button><button class="btn primary">Buat route</button></footer></form></dialog>

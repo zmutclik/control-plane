@@ -21,13 +21,12 @@ from ..certs import CertError, best_certificate
 from ..config import get_settings
 from ..db import get_db
 from ..dns import cloudflare
-from ..dns.entries import EntryError, delete_entry, save_entry
 from ..dns import sync as dns_sync
 from ..dns import traffic as dns_traffic
 from ..installer import public_url
 from ..inventory import audit, node_config, refresh_node_config, resolve_claim
 from ..labels import hosts_from_rule
-from ..models import AccessList, AcmeOrder, AuditLog, Certificate, DnsEntry, DnsRecord, Node, Route, utcnow
+from ..models import AccessList, AcmeOrder, AuditLog, Certificate, DnsRecord, Node, Route, utcnow
 from ..route_ops import create_route, delete_route, patch_route, reset_route
 from ..schemas import NodePatch, RouteCreate, RoutePatch
 from ..traefik import is_unsafe, redact_config, resolve_target
@@ -178,7 +177,7 @@ def route_state(r: Route) -> dict[str, str]:
 
 def host_url(r: Route, host: str) -> str:
     """Alamat yang dibuka pengguna untuk hostname route ini. Kosong bila bukan hostname biasa."""
-    if not is_hostname(host) or (r.source == "node" and not r.has_target):
+    if not is_hostname(host) or not r.has_target:
         return ""
     # Route yang dibatasi ke satu path akan 404 di "/", jadi sertakan path-nya
     paths = re.findall(r"(?<![!A-Za-z])Path(?:Prefix)?\(\s*[`\"](/[^`\"]*)[`\"]\s*\)", r.rule)
@@ -203,8 +202,6 @@ _OK = {
     "restored": "Cadangan dipulihkan. Node kembali online setelah agent melapor, biasanya kurang dari 1 menit.",
     "dns": "Sync DNS selesai.",
     "dns-moved": "Hostname dipindahkan. DNS menyusul dalam beberapa detik.",
-    "dns-entry": "DNS disimpan. Record dibuat dalam beberapa detik.",
-    "dns-entry-deleted": "DNS dihapus.",
     "claim-approved": "Agent baru disetujui. Bila node ini memakai sertifikat, kirim lagi lewat menu Sertifikat.",
     "claim-rejected": "Permintaan ditolak. Agent lama tetap dipakai.",
     "traefik": "Permintaan update dikirim ke agent.",
@@ -247,8 +244,7 @@ AUDIT_NAMES = {
     "node.claim.approve": "Agent pengganti disetujui", "node.claim.reject": "Agent pengganti ditolak",
     "access.save": "Daftar akses disimpan", "access.delete": "Daftar akses dihapus",
     "tunnel.create": "Tunnel dibuat", "tunnel.enable": "Tunnel diaktifkan", "tunnel.disable": "Tunnel dimatikan",
-    "tunnel.delete": "Tunnel dihapus", "dns.entry.create": "DNS ditambahkan", "dns.entry.update": "DNS diubah",
-    "dns.entry.delete": "DNS dihapus",
+    "tunnel.delete": "Tunnel dihapus",
 }
 templates.env.globals.update(
     audit_names=AUDIT_NAMES, online=_online, hosts_from_rule=hosts_from_rule, route_state=route_state, host_url=host_url, days_left=days_left,
@@ -326,7 +322,7 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
             if st["level"] == "bad":
                 item("bad", "Route", r.name, f"di {n.name}: {st['label']}. {st['help']}", f"/ui/routes/{r.id}",
                      "Perbaiki", key=f"route:{r.id}", subject=f"route:{r.id}", ok="jalan lagi")
-            elif r.enabled and r.dns_internal and not is_ip(n.effective_internal_ip):
+            elif r.enabled and r.dns_internal and not is_ip(r.internal_ip):
                 item("warn", "Route", r.name, f"di {n.name}: record Pi-hole tidak dibuat karena IP internal node belum diketahui.",
                      f"/ui/nodes/{n.id}#setelan", "Isi IP", key=f"route:{r.id}:ip", subject=f"route:{r.id}")
             elif r.enabled and r.cf_target == "tunnel" and s.cloudflare_dns_on and not n.tunnel_on:
@@ -579,13 +575,13 @@ def expose_container(
 
 @router.post("/ui/nodes/{node_id}/routes")
 def add_manual_route(
-    node_id: int, name: str = Form(...), hostnames: str = Form(...), target_url: str = Form(...),
+    node_id: int, name: str = Form(...), hostnames: str = Form(...), target_url: str = Form(""), dns_ip: str = Form(""),
     skip_tls_verify: bool = Form(False), dns_internal: bool = Form(False), cf_target: str = Form("none"), db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
-    """Route ke layanan non-docker (mis. SIMRS di VM lain): target_url langsung."""
+    """Route ke layanan non-docker (mis. SIMRS di VM lain): target_url langsung, atau DNS saja ke dns_ip."""
     try:
         create_route(db, RouteCreate(node_id=node_id, name=name.strip(), hostnames=_csv(hostnames),
-                                     target_url=target_url.strip(), skip_tls_verify=skip_tls_verify,
+                                     target_url=target_url.strip(), dns_ip=dns_ip, skip_tls_verify=skip_tls_verify,
                                      dns_internal=dns_internal, **_cf_fields(cf_target)), user)
     except ValidationError as e:
         return _back(f"/ui/nodes/{node_id}?error=" + quote(str(_err(e))))
@@ -630,7 +626,7 @@ def route_save(
     tls: bool = Form(False), enabled: bool = Form(False), pass_host_header: bool = Form(False),
     skip_tls_verify: bool = Form(False), access_list_id: str = Form(""),
     dns_internal: bool = Form(False), cf_target: str = Form("none"), private_restrict: bool = Form(False),
-    dns_proxied: str = Form(""),
+    dns_proxied: str = Form(""), dns_ip: str = Form(""),
     db: Session = Depends(get_db), user: str = Depends(require_login),
 ):
     r = db.get(Route, route_id)
@@ -644,7 +640,7 @@ def route_save(
             cert_resolver=cert_resolver.strip(), priority=int(priority) if priority.strip().lstrip("-").isdigit() else None,
             tls=tls, enabled=enabled, pass_host_header=pass_host_header, skip_tls_verify=skip_tls_verify,
             access_list_id=int(access_list_id) if access_list_id.isdigit() else None, dns_internal=dns_internal, private_restrict=private_restrict, **_cf_fields(cf_target),
-            dns_proxied={"": None, "true": True, "false": False}.get(dns_proxied),
+            dns_proxied={"": None, "true": True, "false": False}.get(dns_proxied), dns_ip=dns_ip,
         )
     except ValidationError as e:
         return _back(f"/ui/routes/{route_id}?error=" + quote(str(_err(e))))
@@ -935,7 +931,7 @@ def _host_routes(db: Session) -> dict[str, list[Route]]:
 
 
 @router.get("/ui/dns")
-def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = False, busy: bool = False, error: str = ""):
+def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = False, busy: bool = False):
     records = list(db.scalars(select(DnsRecord).order_by(DnsRecord.provider, DnsRecord.name)))
     s = get_settings()
     active = {"pihole": bool(s.pihole_url and s.pihole_password), "cloudflare": s.cloudflare_dns_on}
@@ -943,8 +939,7 @@ def dns_page(request: Request, db: Session = Depends(get_db), failed: bool = Fal
     errors = last.errors if last else []
     return templates.TemplateResponse(request, "dns.html", {
         "error": "Sync DNS lain sedang berjalan. Muat ulang halaman ini sebentar lagi." if busy
-                 else "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else error,
-        "entries": list(db.scalars(select(DnsEntry).order_by(DnsEntry.hostname))), "dns_removal": _dns_removal(),
+                 else "Sync DNS bermasalah, lihat rinciannya di bawah." if failed and errors else "",
         "failing": {p for p in active if any(e.startswith(f"[{p}]") for e in errors)},
         "records": records, "urls": _host_urls(db), "host_routes": _host_routes(db), "cf": get_settings().cloudflare_dns_on,
         "conflicts": [c for c in dns_sync.hostname_conflicts(db, s) if active[c.provider]],
@@ -972,27 +967,6 @@ def dns_move(
     if not dns_sync.move_hostname(db, get_settings(), provider, name, node_id, user):
         raise HTTPException(409, "node itu tidak sedang meminta hostname ini")
     return _back("/ui/dns?ok=dns-moved")
-
-
-@router.post("/ui/dns/entries")
-def dns_entry_save(
-    hostname: str = Form(""), ip: str = Form(""), pihole: bool = Form(False), cloudflare: bool = Form(False),
-    proxied: bool = Form(False), db: Session = Depends(get_db), user: str = Depends(require_admin),
-):
-    try:
-        save_entry(db, hostname, ip, pihole, cloudflare, proxied, user)
-    except EntryError as e:
-        return _back("/ui/dns?error=" + quote(str(e)) + "#tambah")
-    return _back("/ui/dns?ok=dns-entry#tambah")
-
-
-@router.post("/ui/dns/entries/{entry_id}/delete")
-def dns_entry_delete(entry_id: int, db: Session = Depends(get_db), user: str = Depends(require_admin)):
-    e = db.get(DnsEntry, entry_id)
-    if e is None:
-        raise HTTPException(404)
-    delete_entry(db, e, user)
-    return _back("/ui/dns?ok=dns-entry-deleted#tambah")
 
 
 TRAFFIC_NAMES = {"pihole": "Lokal", "cloudflare": "Publik"}

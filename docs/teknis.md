@@ -44,8 +44,8 @@ Untuk yang mengelola atau mengembangkan server. Panduan pemakaian sehari-hari ad
      kecil, karakter lain menjadi `-`). Bawaannya tanpa tujuan: hanya record Pi-hole dan Cloudflare private menuju IP
      internal node, tidak dikirim ke Traefik. Semua isiannya bisa diedit kecuali hostname, dan route-nya tidak bisa
      dihapus. Bila `CP_NODE_DNS_DOMAIN` dikosongkan, route dan record-nya ikut dihapus
-   - **DNS tambahan** (halaman DNS, khusus admin): hostname -> IPv4 untuk server tanpa agent, ke Pi-hole dan/atau
-     Cloudflare (proxy hanya untuk IP publik). Hostname ini selalu menang: route node yang memintanya diabaikan
+   - **DNS saja**: route tanpa tujuan tidak dikirim ke Traefik, hanya membuat record DNS. Isi `dns_ip` (IPv4) untuk
+     server lain tanpa Docker; kosong = IP node
 6. **Tetap jalan saat server mati.** Traefik memakai file config terakhir yang sudah ditulis agent.
 
 ### Keamanan DNS (pola external-dns)

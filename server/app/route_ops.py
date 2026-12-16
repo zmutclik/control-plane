@@ -14,7 +14,7 @@ from .schemas import RouteCreate, RoutePatch
 _FIELDS = (
     "entrypoints", "middlewares", "priority", "tls", "cert_resolver", "target_url",
     "container_name", "container_port", "scheme", "pass_host_header", "skip_tls_verify", "access_list_id",
-    "dns_internal", "dns_public", "dns_private", "dns_tunnel", "private_restrict", "dns_proxied", "enabled",
+    "dns_internal", "dns_public", "dns_private", "dns_tunnel", "private_restrict", "dns_proxied", "dns_ip", "enabled",
 )
 
 

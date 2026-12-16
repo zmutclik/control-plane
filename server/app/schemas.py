@@ -1,3 +1,4 @@
+import ipaddress
 from datetime import datetime
 from typing import Any
 
@@ -163,7 +164,18 @@ class RouteBase(BaseModel):
     dns_tunnel: bool | None = Field(None, description="Cloudflare lewat tunnel node (aktifkan dulu di halaman node)")
     private_restrict: bool | None = Field(None, description="Route dns_private hanya menerima IP di CP_PRIVATE_RANGES")
     dns_proxied: bool | None = None
+    dns_ip: str | None = Field(None, description="Route tanpa tujuan (DNS saja): IP server lain untuk DNS. Kosong = IP node")
     enabled: bool | None = None
+
+    @field_validator("dns_ip")
+    @classmethod
+    def _valid_dns_ip(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None if v is None else ""
+        try:
+            return str(ipaddress.IPv4Address(v.strip()))
+        except ValueError:
+            raise ValueError("IP DNS harus IPv4") from None
 
     @field_validator("hostnames")
     @classmethod
@@ -194,8 +206,6 @@ class RouteCreate(RouteBase):
     def _need_rule_and_target(self):
         if not (self.rule or self.hostnames):
             raise ValueError("isi 'rule' atau 'hostnames'")
-        if not (self.target_url or self.container_name):
-            raise ValueError("isi 'target_url' atau 'container_name'")
         return self
 
 
@@ -231,6 +241,7 @@ class RouteOut(BaseModel):
     dns_tunnel: bool
     private_restrict: bool
     dns_proxied: bool | None
+    dns_ip: str
     updated_at: datetime
 
 

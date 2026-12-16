@@ -159,10 +159,10 @@ def test_hostname_links(client):
     report(client, token, [container("whoami", {"control-plane.host": "whoami.rs.local"}, ports=[{"private": 80}])])
     for url in ["/ui/nodes/1", "/ui/routes/1"]:
         assert '<a href="https://whoami.rs.local" target="_blank"' in client.get(url, auth=ADMIN).text
-    assert host_url(Route(rule="Host(`a.b`)", tls=False), "a.b") == "http://a.b"
-    assert host_url(Route(rule="Host(`a.b`) && PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b/api"
-    assert host_url(Route(rule="Host(`a.b`) && !PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b"
-    assert host_url(Route(rule="", tls=True), "evil/@x") == ""
+    assert host_url(Route(target_url="http://x", rule="Host(`a.b`)", tls=False), "a.b") == "http://a.b"
+    assert host_url(Route(target_url="http://x", rule="Host(`a.b`) && PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b/api"
+    assert host_url(Route(target_url="http://x", rule="Host(`a.b`) && !PathPrefix(`/api`)", tls=True), "a.b") == "https://a.b"
+    assert host_url(Route(target_url="http://x", rule="", tls=True), "evil/@x") == ""
 
 
 def test_host_url_uses_node_port():
@@ -170,7 +170,7 @@ def test_host_url_uses_node_port():
     from app.web.routes import host_url
 
     def url(info, tls=True):
-        return host_url(Route(rule="Host(`a.b`) && PathPrefix(`/x`)", tls=tls, node=Node(host_info=info)), "a.b")
+        return host_url(Route(target_url="http://x", rule="Host(`a.b`) && PathPrefix(`/x`)", tls=tls, node=Node(host_info=info)), "a.b")
 
     ports = {"http_port": 8080, "https_port": 8443}
     assert url(ports) == "https://a.b:8443/x" and url(ports, tls=False) == "http://a.b:8080/x"
