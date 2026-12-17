@@ -32,7 +32,7 @@
 {% if records %}<div class="filter" data-filter="#tbl-dns" data-none="#none-dns"><input type="search" placeholder="Cari hostname atau IP" aria-label="Cari record"></div>{% endif %}</div>
 {% if records %}<div class="scroll"><table class="cards" id="tbl-dns"><thead><tr><th>Hostname</th><th>Menuju</th><th>Route</th><th>Diperbarui</th></tr></thead><tbody>
 {% for name, rs in records|groupby('name') %}<tr><td>{{ m.host_link(name, (urls or {}).get(name)) }}</td>
-<td data-l="Menuju"><span>{% for d in rs %}<span class="blk"><span class="num">{{ d.content }}</span> <span class="mute">{{ d.type }}, {{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}.get(d.provider, d.provider) }}{{ ' lewat proxy' if d.proxied }}</span></span>{% endfor %}</span></td>
+<td data-l="Menuju"><span>{% for d in rs %}{% if d.content.endswith('.cfargotunnel.com') %}<span class="blk" title="{{ d.type }} {{ d.content }}">Tunnel <span class="num">{{ d.content.split('.')[0][:8] }}</span> <span class="mute">Cloudflare</span></span>{% else %}<span class="blk"><span class="num">{{ d.content }}</span> <span class="mute">{{ d.type }}, {{ {'pihole': 'Pi-hole', 'cloudflare': 'Cloudflare'}.get(d.provider, d.provider) }}{{ ' lewat proxy' if d.proxied }}</span></span>{% endif %}{% endfor %}</span></td>
 <td data-l="Route"><span>{% for r in (host_routes or {}).get(name, []) %}<a href="/ui/routes/{{ r.id }}" title="Edit route {{ r.name }}" class="blk">{{ r.name }}</a><span class="sub">{{ r.node.name }}{{ ', DNS node' if r.source == 'node' }}{{ ', nonaktif' if not r.enabled }}</span>{% else %}<span class="mute">-</span>{% endfor %}</span></td>
 <td data-l="Diperbarui" class="mute">{{ m.waktu(rs|map(attribute='updated_at')|max) }}</td></tr>
 {% endfor %}
