@@ -37,14 +37,14 @@
     list.hidden = false; fromHash();
   });
 
-  // Pencarian + filter tabel
+  // Pencarian + filter tabel, atau kartu di halaman depan
   $$("[data-filter]").forEach(box => {
-    const rows = $$(box.dataset.filter + " tbody tr"), none = $(box.dataset.none);
+    const rows = $$(`${box.dataset.filter} tbody tr, ${box.dataset.filter} > .tile`), none = $(box.dataset.none);
     const q = $("input", box), sel = $("select", box);
     const run = () => {
       let n = 0;
       rows.forEach(r => {
-        const ok = r.textContent.toLowerCase().includes(q.value.trim().toLowerCase())
+        const ok = (r.dataset.text || r.textContent).toLowerCase().includes(q.value.trim().toLowerCase())
           && (!sel || !sel.value || r.dataset.tags.split(" ").includes(sel.value));
         r.hidden = !ok; n += ok;
       });
