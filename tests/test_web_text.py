@@ -1,4 +1,5 @@
 """Teks UI yang harus sesuai dengan keadaan sebenarnya."""
+import re
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -104,3 +105,26 @@ def test_new_routes_have_no_dns_unless_chosen(client):
         ("lis", False, False, False), ("pacs", True, False, False), ("web", False, False, False)]
     page = client.get(f"/ui/routes/{routes['lis']['id']}", auth=ADMIN).text
     assert 'name="dns_internal"' in page and 'name="dns_internal" value="true" checked' not in page
+
+
+def test_landing_lists_only_managed_apps(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "node_dns_domain", "node.rs.local")
+    nid = _node(client)  # a.rs.local tanpa DNS
+    for name, extra in {
+        "pacs": {"target_url": "http://10.0.0.6", "dns_internal": "true"},
+        "web2": {"target_url": "http://10.0.0.7", "cf_target": "public"},
+        "nodns": {"target_url": "http://10.0.0.8"},
+        "mati": {"target_url": "http://10.0.0.9", "dns_internal": "true"},
+        "saja": {"target_kind": "none", "dns_internal": "true"},
+    }.items():
+        client.post(f"/ui/nodes/{nid}/routes", data={"name": name, "hostnames": f"{name}.rs.local", **extra})
+    with SessionLocal() as db:
+        db.query(Route).filter_by(name="mati").update({"enabled": False})
+        dns_sync.ensure_node_routes(db, get_settings())
+        db.commit()
+        assert {r.name for r in db.query(Route)} >= {"pacs", "web2", "nodns", "mati", "saja"}
+        assert db.query(Route).filter_by(source="node").count() == 1
+    client.post("/logout")
+    page = client.get("/").text
+    assert re.findall(r'class="name">([^<]+)<', page) == ["pacs.rs.local", "web2.rs.local"]
+    assert "10.0.0." not in page and 'href="/login"' in page and "/ui/" not in page

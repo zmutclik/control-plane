@@ -53,7 +53,8 @@ Jalankan:
 docker compose up -d --build
 ```
 
-Buka `http://<alamat-server>:8040`, lalu login sebagai `admin`.
+Buka `http://<alamat-server>:8040`, klik **Masuk**, lalu login sebagai `admin`. Halaman depannya bisa dibuka tanpa login dan
+berisi daftar alamat aplikasi yang DNS-nya diatur di sini.
 
 ## Menambah VM
 

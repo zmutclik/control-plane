@@ -162,6 +162,10 @@ a.tile:hover{border-color:var(--line-strong);color:var(--fg)}
 .todo .what{flex:1 1 320px;min-width:0;overflow-wrap:anywhere}.todo .st{gap:0}
 @media (max-width:760px){.todo li{flex-wrap:wrap;padding:12px 16px}}
 
+/* Halaman depan */
+.links{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:12px}
+.enter{margin-left:auto}
+
 /* Login */
 .login{width:min(420px,100%);margin:8vh auto 0}.login h1{font-size:20px}
 .me{display:flex;align-items:center;gap:12px;color:var(--mute);font-size:14px;white-space:nowrap}

@@ -148,6 +148,18 @@
   // Operator: isian khusus admin tampil tetapi tidak bisa diubah
   $$(".operator form[method=post]:not([data-op])").forEach(f => $$("input,select,textarea", f).forEach(i => i.disabled = true));
 
+  // Halaman depan: tiap alamat dicek dari browser ini. Balasan no-cors tidak bisa dibaca, jadi hanya terjangkau atau tidak
+  $$("[data-check]").forEach(async a => {
+    const st = $(".st", a), set = (level, text) => { st.className = "st " + level; st.textContent = text; };
+    // Browser memblokir permintaan http dari halaman https, jadi hasilnya pasti gagal walau alamatnya hidup
+    if (location.protocol === "https:" && a.protocol === "http:") return set("", "Tidak bisa diperiksa");
+    set("", "Memeriksa...");
+    try {
+      await fetch(a.href, { mode: "no-cors", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(8000) });
+      set("ok", "Terjangkau");
+    } catch { set("bad", "Tidak terjangkau"); }
+  });
+
   // Halaman bertanda data-refresh dimuat ulang berkala selama tidak sedang dipakai
   const every = +document.body.dataset.refresh;
   if (every) setInterval(() => {

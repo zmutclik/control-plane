@@ -392,8 +392,8 @@ def attention(db: Session, nodes: list[Node], backup: dict) -> list[dict]:
     return sorted(out, key=lambda x: x["level"] != "bad")
 
 
-@router.get("/")
-def dashboard(request: Request, db: Session = Depends(get_db)):
+def dashboard(request: Request, db: Session):
+    """Isi "/" setelah login, dipanggil dari login.home."""
     nodes = list(db.scalars(select(Node).order_by(Node.name)))
     approved = [n for n in nodes if n.status == "approved"]
     routes = [r for n in approved for r in n.routes if r.enabled]
@@ -917,10 +917,15 @@ def certificate_delete(cert_id: int, db: Session = Depends(get_db), user: str = 
     return _back("/ui/certificates?ok=cert-deleted")
 
 
-def _host_urls(db: Session) -> dict[str, str]:
-    """Hostname -> alamat yang bisa dibuka, dari route aktif. Bila ada beberapa, pilih yang path-nya terpendek."""
+def _host_urls(db: Session, managed: bool = False) -> dict[str, str]:
+    """Hostname -> alamat yang bisa dibuka, dari route aktif. Bila ada beberapa, pilih yang path-nya terpendek.
+
+    managed: hanya route yang DNS-nya diatur di sini. DNS node dan DNS saja tidak ikut karena tanpa tujuan.
+    """
     urls: dict[str, str] = {}
     for r in db.scalars(select(Route).join(Node).where(Route.enabled, Node.status == "approved").order_by(Route.id)):
+        if managed and not r.dns_internal and r.cf_target == "none":
+            continue
         for h in hosts_from_rule(r.rule):
             u = host_url(r, h)
             if u and (h not in urls or len(u) < len(urls[h])):

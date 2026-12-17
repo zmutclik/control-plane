@@ -39,11 +39,12 @@ def test_login_and_logout(anon):
     assert "Keluar" in anon.get("/").text and anon.get("/api/nodes").status_code == 200
 
     anon.post("/logout")
-    assert anon.get("/", follow_redirects=False).status_code == 303
+    assert "Daftar aplikasi" in anon.get("/").text and "Keluar" not in anon.get("/").text
 
 
 def test_ui_needs_form_login_but_api_accepts_basic(anon):
-    assert anon.get("/", auth=ADMIN, follow_redirects=False).status_code == 303
+    assert anon.get("/ui/nodes", auth=ADMIN, follow_redirects=False).status_code == 303
+    assert "Daftar aplikasi" in anon.get("/", auth=ADMIN).text
     assert anon.get("/api/nodes", auth=ADMIN).status_code == 200
     assert anon.get("/api/nodes", auth=OPERATOR).status_code == 200
     assert anon.get("/api/nodes", auth=("admin", "salah")).status_code == 401

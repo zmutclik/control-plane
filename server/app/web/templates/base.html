@@ -25,7 +25,8 @@
     <a href="/ui/audit" {{ 'aria-current=page' if path == '/ui/audit' }}>Riwayat</a>
     {% if user.is_admin %}<a href="/ui/backup" {{ 'aria-current=page' if path.startswith('/ui/backup') }}>Cadangan</a>{% endif %}
   </nav>
-  <form method="post" action="/logout" class="me" data-op><span>{{ user.username }}</span><button class="btn small">Keluar</button></form>{% endif %}
+  <form method="post" action="/logout" class="me" data-op><span>{{ user.username }}</span><button class="btn small">Keluar</button></form>
+  {% elif path == '/' %}<a class="btn small enter" href="/login">Masuk</a>{% endif %}
 </div></header>
 <main id="isi">
 {% if error %}<div class="note bad" role="alert"><div><b>Gagal.</b> {{ error }}</div></div>{% endif %}

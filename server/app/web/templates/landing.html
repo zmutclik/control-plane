@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Daftar aplikasi - control-plane{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Daftar aplikasi</h1><p>Status diperiksa langsung dari browser Anda.</p></div></div>
+{% if links %}<div class="links">
+{% for host, url in links %}<a class="tile" href="{{ url }}" data-check><span class="name">{{ host }}</span><span class="st" role="status">Belum diperiksa</span></a>
+{% endfor %}</div>
+{% else %}<section class="panel empty"><h3>Belum ada aplikasi</h3><p>Alamat aplikasi yang DNS-nya diatur di sini akan muncul di halaman ini.</p></section>{% endif %}
+{% endblock %}
